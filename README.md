@@ -31,7 +31,7 @@ Make sure the machine has:
 
 3. **Start All Services with Docker**
    ```bash
-   docker-compose up -d --build
+   docker compose up -d --build
    ```
    *(Or run `./git.sh` and select option `1`)*
 
@@ -58,7 +58,7 @@ Make sure the machine has:
 
 To stop all services:
 ```bash
-docker-compose down
+docker compose down
 ```
 
 ---
@@ -73,7 +73,7 @@ Stop local PostgreSQL service on the host machine:
 ```bash
 sudo systemctl stop postgresql
 # Then retry:
-docker-compose up -d
+docker compose up -d
 ```
 
 **Solution 2 (Change Port in `.env`):**
@@ -81,7 +81,7 @@ Edit `.env` file and change `POSTGRES_PORT` to `5433`:
 ```env
 POSTGRES_PORT=5433
 ```
-Then run `docker-compose up -d`.
+Then run `docker compose up -d`.
 
 ---
 
