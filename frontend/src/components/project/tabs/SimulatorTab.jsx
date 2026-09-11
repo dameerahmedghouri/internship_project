@@ -306,9 +306,16 @@ export default function SimulatorTab({ project, onNavigateTab }) {
 
   const [selectedTemplateId, setSelectedTemplateId] = useState('custom');
   const [selectedEventType, setSelectedEventType] = useState('');
+  const [eventSearchQuery, setEventSearchQuery] = useState('');
   const [payloadStr, setPayloadStr] = useState('{\n\n}');
   const [headersStr, setHeadersStr] = useState('{\n  "Content-Type": "application/json"\n}');
   const [editorTab, setEditorTab] = useState('payload'); // 'payload' | 'headers'
+
+  const filteredProjectEvents = useMemo(() => {
+    if (!eventSearchQuery.trim()) return eventConfigs;
+    const q = eventSearchQuery.toLowerCase().trim();
+    return eventConfigs.filter((ec) => (ec.event_type || '').toLowerCase().includes(q));
+  }, [eventConfigs, eventSearchQuery]);
 
   // Execution result state
   const [loading, setLoading] = useState(false);
@@ -883,33 +890,51 @@ export default function SimulatorTab({ project, onNavigateTab }) {
               })}
             </div>
 
-            {/* If Custom Project Event selected, show project event selector chips */}
+            {/* If Custom Project Event selected, show project event selector chips in a scrollable container */}
             {selectedTemplateId === 'custom' && (
               <div className="pt-2 border-t border-[#1f1f23] space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
                     <Layers size={12} className="text-emerald-400" />
                     Configured Project Events ({eventConfigs.length})
                   </span>
-                  {eventConfigs.length === 0 && typeof onNavigateTab === 'function' && (
-                    <button
-                      type="button"
-                      onClick={() => onNavigateTab('events')}
-                      className="text-[11px] text-emerald-400 hover:underline flex items-center gap-1 font-bold"
-                    >
-                      <span>Configure Rules</span>
-                      <ArrowRight size={11} />
-                    </button>
-                  )}
+
+                  <div className="flex items-center gap-2">
+                    {eventConfigs.length > 5 && (
+                      <input
+                        type="text"
+                        placeholder="Search events..."
+                        value={eventSearchQuery}
+                        onChange={(e) => setEventSearchQuery(e.target.value)}
+                        className="px-2 py-0.5 rounded-lg border border-[#2e2e34] bg-[#09090b] text-[11px] text-zinc-300 placeholder-zinc-600 outline-none focus:border-emerald-500 w-32 font-mono"
+                      />
+                    )}
+
+                    {eventConfigs.length === 0 && typeof onNavigateTab === 'function' && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('events')}
+                        className="text-[11px] text-emerald-400 hover:underline flex items-center gap-1 font-bold"
+                      >
+                        <span>Configure Rules</span>
+                        <ArrowRight size={11} />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {eventConfigs.length === 0 ? (
                   <div className="p-2.5 rounded-xl border border-dashed border-[#1f1f23] bg-[#09090b] text-center text-[11px] text-zinc-500">
                     No custom events configured for this project yet.
                   </div>
+                ) : filteredProjectEvents.length === 0 ? (
+                  <div className="p-2.5 rounded-xl border border-dashed border-[#1f1f23] bg-[#09090b] text-center text-[11px] text-zinc-500">
+                    No events matching "{eventSearchQuery}"
+                  </div>
                 ) : (
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1 custom-scrollbar">
-                    {eventConfigs.map((ec) => {
+                  /* 📜 Sleek Scrollable Container: Never overflows the screen even with 100+ events */
+                  <div className="max-h-32 overflow-y-auto custom-scrollbar p-1.5 rounded-xl border border-[#1f1f23] bg-[#09090b] flex flex-wrap gap-2">
+                    {filteredProjectEvents.map((ec) => {
                       const isActive = selectedEventType === ec.event_type;
                       return (
                         <button
@@ -918,8 +943,8 @@ export default function SimulatorTab({ project, onNavigateTab }) {
                           onClick={() => handleEventSelect(ec.event_type)}
                           className={`px-2.5 py-1 rounded-lg text-xs font-mono transition flex items-center gap-1.5 shrink-0 border ${
                             isActive
-                              ? 'bg-[#1a1a1d] text-white border-zinc-500'
-                              : 'bg-[#09090b] text-zinc-400 border-[#1f1f23] hover:text-zinc-200'
+                              ? 'bg-[#1a1a1d] text-white border-zinc-500 shadow-sm'
+                              : 'bg-[#121214] text-zinc-400 border-[#222226] hover:text-zinc-200 hover:border-zinc-700'
                           }`}
                         >
                           <span className={`h-1.5 w-1.5 rounded-full ${isActive ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
