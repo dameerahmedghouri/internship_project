@@ -12,7 +12,9 @@ import {
   Zap, 
   Clock, 
   Flame,
-  Layers
+  Layers,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 
 /**
@@ -90,6 +92,7 @@ export default function LogTrafficAreaChart({ logs = [], timeFilter = '24H' }) {
   const [streamView, setStreamView] = useState('ALL'); // 'ALL' | 'SUCCESS' | 'ERRORS'
   const [isLiveStreaming, setIsLiveStreaming] = useState(true);
   const [currentNow, setCurrentNow] = useState(Date.now());
+  const [showHudBoxes, setShowHudBoxes] = useState(true);
 
   // Real-time clock ticker (ticks every 1,000ms in live mode)
   useEffect(() => {
@@ -100,15 +103,15 @@ export default function LogTrafficAreaChart({ logs = [], timeFilter = '24H' }) {
     return () => clearInterval(timer);
   }, [isLiveStreaming]);
 
-  // Compute fine-grained data buckets spanning the responsive 1000 x 200 canvas
+  // Compute fine-grained data buckets spanning the responsive 1000 x 120 canvas
   const chartData = useMemo(() => {
     const numBuckets = 60; // 60 distinct time slices
     const viewWidth = 1000;
-    const viewHeight = 200; // Sleek, modern proportions
-    const paddingTop = 20;
-    const paddingBottom = 34;
-    const paddingLeft = 45;
-    const paddingRight = 15;
+    const viewHeight = 120; // Sleek, compact proportions with ample peak headroom
+    const paddingTop = 18;
+    const paddingBottom = 20;
+    const paddingLeft = 34;
+    const paddingRight = 10;
     const availWidth = viewWidth - paddingLeft - paddingRight;
     const availHeight = viewHeight - paddingTop - paddingBottom;
     const baselineY = viewHeight - paddingBottom;
@@ -212,8 +215,8 @@ export default function LogTrafficAreaChart({ logs = [], timeFilter = '24H' }) {
 
     const bucketCounts = bucketSuccess.map((s, i) => s + bucketErrors[i]);
     const maxVal = Math.max(...bucketCounts, 0);
-    // Headroom for clean visual arc
-    const peakVal = maxVal > 0 ? Math.max(Math.ceil(maxVal * 1.2), 4) : 4;
+    // Headroom for clean visual arc with zero clipping
+    const peakVal = maxVal > 0 ? Math.max(Math.ceil(maxVal * 1.55), 6) : 6;
 
     // Generate Points
     const successPts = [];
@@ -433,19 +436,19 @@ export default function LogTrafficAreaChart({ logs = [], timeFilter = '24H' }) {
   const activeHoverPoint = hoverIndex !== null ? chartData.points[hoverIndex] : null;
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-2xl border border-[#222226] bg-[#0e0e11] p-4 shadow-2xl select-none transition-all">
+    <div className="flex flex-col gap-2 rounded-xl border border-[#222226] bg-[#0e0e11] p-3 shadow-xl select-none transition-all w-full">
       
       {/* ── TOP CONTROL & TELEMETRY HEADER ── */}
-      <div className="flex items-center justify-between flex-wrap gap-3 border-b border-[#1f1f23] pb-3">
+      <div className="flex items-center justify-between flex-wrap gap-2 border-b border-[#1f1f23] pb-2">
         
         {/* Left: Title + Live Status Badge */}
-        <div className="flex items-center gap-3">
-          <div className={`h-8 w-8 rounded-xl flex items-center justify-center border transition-all duration-300 ${
+        <div className="flex items-center gap-2.5">
+          <div className={`h-7 w-7 rounded-lg flex items-center justify-center border transition-all duration-300 ${
             chartData.latestHasErrors
               ? 'bg-rose-500/15 border-rose-500/40 text-rose-400 shadow-[0_0_15px_rgba(244,63,94,0.3)]'
               : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 shadow-[0_0_15px_rgba(34,197,94,0.15)]'
           }`}>
-            <Activity size={16} className={isLiveStreaming ? 'animate-pulse' : ''} />
+            <Activity size={14} className={isLiveStreaming ? 'animate-pulse' : ''} />
           </div>
 
           <div>
@@ -481,7 +484,7 @@ export default function LogTrafficAreaChart({ logs = [], timeFilter = '24H' }) {
         </div>
 
         {/* Center/Right: Resolution / Granularity Buttons */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           
           {/* Time Range Selector */}
           <div className="flex items-center bg-[#161619] border border-[#27272a] rounded-xl p-1 text-[11px] font-mono">
@@ -593,6 +596,21 @@ export default function LogTrafficAreaChart({ logs = [], timeFilter = '24H' }) {
             </button>
           </div>
 
+          {/* Toggle HUD Stat Boxes */}
+          <button
+            type="button"
+            onClick={() => setShowHudBoxes(!showHudBoxes)}
+            className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-medium border flex items-center gap-1 transition active:scale-95 ${
+              showHudBoxes
+                ? 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:text-white hover:bg-zinc-800'
+                : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 font-bold'
+            }`}
+            title={showHudBoxes ? 'Hide metric boxes (Show chart only)' : 'Show metric boxes'}
+          >
+            {showHudBoxes ? <EyeOff size={11} /> : <Eye size={11} />}
+            <span>{showHudBoxes ? 'Hide Stats' : 'Show Stats'}</span>
+          </button>
+
           {/* Pause / Resume Live Streaming */}
           <button
             type="button"
@@ -611,85 +629,87 @@ export default function LogTrafficAreaChart({ logs = [], timeFilter = '24H' }) {
         </div>
       </div>
 
-      {/* ── REAL-TIME STATS HUD CARDS ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono">
-        
-        {/* Real-time Ingress Rate */}
-        <div className="px-3 py-1.5 rounded-xl bg-[#141417] border border-[#222226] flex flex-col">
-          <span className="text-[9px] text-zinc-500 uppercase tracking-tight flex items-center gap-1">
-            <Zap size={10} className="text-amber-400" />
-            Current Rate
-          </span>
-          <div className="flex items-baseline gap-1 mt-0.5">
-            <span className="text-base font-extrabold text-white">{chartData.liveRps}</span>
-            <span className="text-[10px] text-zinc-400">req/s</span>
-          </div>
-        </div>
-
-        {/* Peak Spike in Window */}
-        <div className="px-3 py-1.5 rounded-xl bg-[#141417] border border-[#222226] flex flex-col">
-          <span className="text-[9px] text-zinc-500 uppercase tracking-tight flex items-center gap-1">
-            <Flame size={10} className="text-rose-400" />
-            Peak Spike
-          </span>
-          <div className="flex items-baseline gap-1 mt-0.5">
-            <span className="text-base font-extrabold text-white">{chartData.peakValue}</span>
-            <span className="text-[10px] text-zinc-400">reqs</span>
-          </div>
-        </div>
-
-        {/* Total Events in Window */}
-        <div className="px-3 py-1.5 rounded-xl bg-[#141417] border border-[#222226] flex flex-col">
-          <span className="text-[9px] text-zinc-500 uppercase tracking-tight">Window Total</span>
-          <div className="flex items-baseline gap-1 mt-0.5">
-            <span className="text-base font-extrabold text-zinc-200">{chartData.totalInWindow.toLocaleString()}</span>
-            <span className="text-[10px] text-zinc-500">events</span>
-          </div>
-        </div>
-
-        {/* Success Rate */}
-        <div className="px-3 py-1.5 rounded-xl bg-[#141417] border border-[#222226] flex flex-col">
-          <span className="text-[9px] text-zinc-500 uppercase tracking-tight flex items-center gap-1">
-            <CheckCircle2 size={10} className="text-emerald-400" />
-            Success
-          </span>
-          <div className="flex items-baseline gap-1 mt-0.5">
-            <span className={`text-base font-extrabold ${
-              Number(chartData.successRate) >= 95 ? 'text-emerald-400' : 'text-amber-400'
-            }`}>
-              {chartData.successRate}%
+      {/* ── REAL-TIME STATS HUD CARDS (COLLAPSIBLE) ── */}
+      {showHudBoxes && (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 font-mono animate-in fade-in duration-150">
+          
+          {/* Real-time Ingress Rate */}
+          <div className="px-2.5 py-1 rounded-lg bg-[#141417] border border-[#222226] flex flex-col justify-center">
+            <span className="text-[9px] text-zinc-500 uppercase tracking-tight flex items-center gap-1 leading-tight">
+              <Zap size={9} className="text-amber-400" />
+              Rate
             </span>
+            <div className="flex items-baseline gap-1 mt-0.5">
+              <span className="text-sm font-extrabold text-white">{chartData.liveRps}</span>
+              <span className="text-[9px] text-zinc-400">req/s</span>
+            </div>
           </div>
-        </div>
 
-        {/* Failed / Error Events (Alert Styled) */}
-        <div className={`px-3 py-1.5 rounded-xl border flex flex-col transition-all ${
-          chartData.errorsInWindow > 0
-            ? 'bg-rose-500/10 border-rose-500/40 shadow-[0_0_15px_rgba(244,63,94,0.15)]'
-            : 'bg-[#141417] border-[#222226]'
-        }`}>
-          <span className="text-[9px] text-zinc-500 uppercase tracking-tight flex items-center gap-1">
-            <XCircle size={10} className={chartData.errorsInWindow > 0 ? 'text-rose-400' : 'text-zinc-500'} />
-            Failures
-          </span>
-          <div className="flex items-baseline gap-1 mt-0.5">
-            <span className={`text-base font-extrabold ${
-              chartData.errorsInWindow > 0 ? 'text-rose-400 animate-pulse' : 'text-zinc-400'
-            }`}>
-              {chartData.errorsInWindow.toLocaleString()}
+          {/* Peak Spike in Window */}
+          <div className="px-2.5 py-1 rounded-lg bg-[#141417] border border-[#222226] flex flex-col justify-center">
+            <span className="text-[9px] text-zinc-500 uppercase tracking-tight flex items-center gap-1 leading-tight">
+              <Flame size={9} className="text-rose-400" />
+              Peak
             </span>
-            <span className="text-[10px] text-zinc-500">errs</span>
+            <div className="flex items-baseline gap-1 mt-0.5">
+              <span className="text-sm font-extrabold text-white">{chartData.peakValue}</span>
+              <span className="text-[9px] text-zinc-400">reqs</span>
+            </div>
           </div>
+
+          {/* Total Events in Window */}
+          <div className="px-2.5 py-1 rounded-lg bg-[#141417] border border-[#222226] flex flex-col justify-center">
+            <span className="text-[9px] text-zinc-500 uppercase tracking-tight leading-tight">Total</span>
+            <div className="flex items-baseline gap-1 mt-0.5">
+              <span className="text-sm font-extrabold text-zinc-200">{chartData.totalInWindow.toLocaleString()}</span>
+              <span className="text-[9px] text-zinc-500">events</span>
+            </div>
+          </div>
+
+          {/* Success Rate */}
+          <div className="px-2.5 py-1 rounded-lg bg-[#141417] border border-[#222226] flex flex-col justify-center">
+            <span className="text-[9px] text-zinc-500 uppercase tracking-tight flex items-center gap-1 leading-tight">
+              <CheckCircle2 size={9} className="text-emerald-400" />
+              Success
+            </span>
+            <div className="flex items-baseline gap-1 mt-0.5">
+              <span className={`text-sm font-extrabold ${
+                Number(chartData.successRate) >= 95 ? 'text-emerald-400' : 'text-amber-400'
+              }`}>
+                {chartData.successRate}%
+              </span>
+            </div>
+          </div>
+
+          {/* Failed / Error Events (Alert Styled) */}
+          <div className={`px-2.5 py-1 rounded-lg border flex flex-col justify-center transition-all ${
+            chartData.errorsInWindow > 0
+              ? 'bg-rose-500/10 border-rose-500/40 shadow-[0_0_15px_rgba(244,63,94,0.15)]'
+              : 'bg-[#141417] border-[#222226]'
+          }`}>
+            <span className="text-[9px] text-zinc-500 uppercase tracking-tight flex items-center gap-1 leading-tight">
+              <XCircle size={9} className={chartData.errorsInWindow > 0 ? 'text-rose-400' : 'text-zinc-500'} />
+              Failures
+            </span>
+            <div className="flex items-baseline gap-1 mt-0.5">
+              <span className={`text-sm font-extrabold ${
+                chartData.errorsInWindow > 0 ? 'text-rose-400 animate-pulse' : 'text-zinc-400'
+              }`}>
+                {chartData.errorsInWindow.toLocaleString()}
+              </span>
+              <span className="text-[9px] text-zinc-500">errs</span>
+            </div>
+          </div>
+
         </div>
+      )}
 
-      </div>
-
-      {/* ── RESPONSIVE HIGH-DYNAMIC 190px CHART CANVAS ── */}
+      {/* ── RESPONSIVE COMPACT 120px CHART CANVAS ── */}
       <div 
         ref={chartContainerRef}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
-        className="relative w-full h-[190px] rounded-xl border border-[#222226] bg-[#08080a] cursor-crosshair overflow-hidden"
+        className="relative w-full h-[120px] rounded-xl border border-[#222226] bg-[#08080a] cursor-crosshair overflow-hidden"
       >
         {/* Subtle Background Grid Lines */}
         <div className="absolute inset-0 pointer-events-none">
@@ -706,41 +726,57 @@ export default function LogTrafficAreaChart({ logs = [], timeFilter = '24H' }) {
           ))}
         </div>
 
-        {/* Dynamic Peak & Spike Badges */}
-        {chartData.peakPoints.map((p, idx) => (
-          <div 
-            key={idx}
-            className="absolute z-20 pointer-events-none transform -translate-x-1/2 -translate-y-full mb-1 transition-all duration-300"
-            style={{ 
-              left: `${(p.x / chartData.viewWidth) * 100}%`, 
-              top: `${Math.max(12, (p.y / chartData.viewHeight) * 100)}%` 
-            }}
-          >
-            <div className={`rounded-lg border px-2.5 py-1 shadow-2xl backdrop-blur-md flex items-center gap-1.5 leading-none ${
-              p.isError
-                ? 'border-rose-500/60 bg-[#1d1012]/95 text-rose-300 shadow-[0_0_15px_rgba(244,63,94,0.3)]'
-                : p.isMixed
-                  ? 'border-amber-500/60 bg-[#1a140f]/95 text-amber-300'
-                  : 'border-emerald-500/50 bg-[#0d1812]/95 text-emerald-300 shadow-[0_0_15px_rgba(34,197,94,0.2)]'
-            }`}>
-              <span className="text-[9px] font-mono uppercase tracking-tight text-zinc-400">
-                {p.label}:
-              </span>
-              <span className={`text-[11px] font-mono font-black ${
-                p.isError ? 'text-rose-400' : p.isMixed ? 'text-amber-400' : 'text-emerald-400'
+        {/* Dynamic Peak & Spike Badges with Safe Headroom (Never clipped) */}
+        {chartData.peakPoints.map((p, idx) => {
+          const isNearTop = (p.y / chartData.viewHeight) < 0.36;
+          return (
+            <div 
+              key={idx}
+              className={`absolute z-20 pointer-events-none transform -translate-x-1/2 transition-all duration-300 ${
+                isNearTop ? 'translate-y-1.5' : '-translate-y-full -mt-1'
+              }`}
+              style={{ 
+                left: `${Math.max(10, Math.min(90, (p.x / chartData.viewWidth) * 100))}%`, 
+                top: `${(p.y / chartData.viewHeight) * 100}%` 
+              }}
+            >
+              {isNearTop && (
+                <div className={`w-2 h-2 border-l border-t transform rotate-45 mx-auto -mb-1 z-30 relative ${
+                  p.isError 
+                    ? 'bg-[#1d1012] border-rose-500/60' 
+                    : p.isMixed 
+                      ? 'bg-[#1a140f] border-amber-500/60' 
+                      : 'bg-[#0d1812] border-emerald-500/50'
+                }`} />
+              )}
+              <div className={`rounded-lg border px-2.5 py-1 shadow-2xl backdrop-blur-md flex items-center gap-1.5 leading-none ${
+                p.isError
+                  ? 'border-rose-500/60 bg-[#1d1012]/95 text-rose-300 shadow-[0_0_15px_rgba(244,63,94,0.3)]'
+                  : p.isMixed
+                    ? 'border-amber-500/60 bg-[#1a140f]/95 text-amber-300'
+                    : 'border-emerald-500/50 bg-[#0d1812]/95 text-emerald-300 shadow-[0_0_15px_rgba(34,197,94,0.2)]'
               }`}>
-                {p.val} {p.isError ? 'errs' : 'reqs'}
-              </span>
+                <span className="text-[9px] font-mono uppercase tracking-tight text-zinc-400">
+                  {p.label}:
+                </span>
+                <span className={`text-[10px] font-mono font-black ${
+                  p.isError ? 'text-rose-400' : p.isMixed ? 'text-amber-400' : 'text-emerald-400'
+                }`}>
+                  {p.val} {p.isError ? 'errs' : 'reqs'}
+                </span>
+              </div>
+              {!isNearTop && (
+                <div className={`w-2 h-2 border-r border-b transform rotate-45 mx-auto -mt-1 ${
+                  p.isError 
+                    ? 'bg-[#1d1012] border-rose-500/60' 
+                    : p.isMixed 
+                      ? 'bg-[#1a140f] border-amber-500/60' 
+                      : 'bg-[#0d1812] border-emerald-500/50'
+                }`} />
+              )}
             </div>
-            <div className={`w-2 h-2 border-r border-b transform rotate-45 mx-auto -mt-1 ${
-              p.isError 
-                ? 'bg-[#1d1012] border-rose-500/60' 
-                : p.isMixed 
-                  ? 'bg-[#1a140f] border-amber-500/60' 
-                  : 'bg-[#0d1812] border-emerald-500/50'
-            }`} />
-          </div>
-        ))}
+          );
+        })}
 
         {/* Real-time Hover Scrubber HUD */}
         {activeHoverPoint && hoverCoord && (

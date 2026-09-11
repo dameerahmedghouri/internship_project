@@ -2,7 +2,8 @@ from datetime import datetime, timezone
 import json
 import logging
 import uuid
-from typing import List
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import delete, func
@@ -737,3 +738,58 @@ async def purge_project_data(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to purge project data: {str(e)}"
         )
+
+
+class TestFilterRequest(BaseModel):
+    filters: Any = []
+    payload: Dict[str, Any] = {}
+    headers: Optional[Dict[str, Any]] = None
+    query_params: Optional[Dict[str, Any]] = None
+
+
+@router.post("/test-filter")
+async def test_filter_evaluation(
+    request: TestFilterRequest,
+    current_company = Depends(get_current_company)
+):
+    """
+    Evaluates dynamic filter rules against sample payload/headers in real-time.
+    Returns overall pass/fail status plus detailed evaluation per rule.
+    """
+    from app.utils.filter_engine import evaluate_filters, evaluate_single_rule
+
+    filters_config = request.filters
+    payload = request.payload or {}
+    headers = request.headers or {}
+    query_params = request.query_params or {}
+
+    overall_passed, overall_reason = evaluate_filters(
+        filters_config=filters_config,
+        payload=payload,
+        headers=headers,
+        query_params=query_params
+    )
+
+    # Extract rules list for individual breakdown
+    rules = []
+    if isinstance(filters_config, list):
+        rules = filters_config
+    elif isinstance(filters_config, dict):
+        rules = filters_config.get("rules", [])
+
+    evaluations = []
+    for r in rules:
+        if isinstance(r, dict) and r.get("property"):
+            rule_passed, rule_reason = evaluate_single_rule(r, payload, headers, query_params)
+            evaluations.append({
+                "rule": r,
+                "passed": rule_passed,
+                "reason": rule_reason
+            })
+
+    return {
+        "passed": overall_passed,
+        "reason": overall_reason,
+        "rules_count": len(evaluations),
+        "evaluations": evaluations
+    }

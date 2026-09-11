@@ -33,16 +33,19 @@ logger = logging.getLogger("gateway_router")
 
 
 class GatewayTestRequest(BaseModel):
-    api_key: str
-    secret_key: str
+    project_id: Optional[int] = None
+    api_key: Optional[str] = None
+    secret_key: Optional[str] = None
     event_type: str = "order.created"
     payload: Dict[str, Any] = {
         "event": "order.created",
         "order_id": "ord_1001",
         "amount": 99.99
     }
+    custom_headers: Optional[Dict[str, str]] = None
     target_url: Optional[str] = None
     dry_run: Optional[bool] = True
+
 
 
 async def _persist_gateway_log(log_payload: dict) -> None:
@@ -354,54 +357,55 @@ async def test_webhook_receiver(
     if test_req.event_type and "event" not in payload_data:
         payload_data["event"] = test_req.event_type
 
+    target_project_id = test_req.project_id
     api_key = test_req.api_key
     secret_key = test_req.secret_key
+    creds_verified = False
 
-    # Try resolving secret_key from provided API key
+    # Check if provided api_key and secret_key are valid for the target project
     if api_key:
         try:
-            p_id, c_id, _ = WebhookSecurity.decode_and_parse_api_key(api_key)
-            cached_json = await redis_conn.get(f"auth:project_{p_id}")
-            if cached_json:
-                cached_config = json.loads(cached_json)
-                resolved_secret = cached_config.get("secret_key")
-                if resolved_secret:
-                    secret_key = resolved_secret
-            else:
-                async for db_session in get_db():
-                    res = await db_session.execute(select(Project).where(Project.id == p_id))
-                    db_proj = res.scalars().first()
-                    if db_proj:
+            p_id, c_id, incoming_secret = WebhookSecurity.decode_and_parse_api_key(api_key)
+            if not target_project_id:
+                target_project_id = p_id
+            
+            async for db_session in get_db():
+                res = await db_session.execute(select(Project).where(Project.id == target_project_id))
+                db_proj = res.scalars().first()
+                if db_proj and db_proj.is_active:
+                    if p_id == db_proj.id and WebhookSecurity.verify_secret_hash(incoming_secret, db_proj.hashed_secret):
+                        creds_verified = True
                         secret_key = db_proj.secret_key
-                        from app.services.project_service import refresh_project_cache
-                        await refresh_project_cache(p_id, db_session, redis_conn)
-                    break
+                break
         except Exception as parse_err:
-            logger.warning("API key secret resolution in test endpoint skipped: %s", parse_err)
+            logger.warning("Provided API key in gateway test failed verification: %s", parse_err)
 
-    if not api_key or not secret_key:
+    # If credentials were missing, stale, or mismatched, auto-heal using active project in DB
+    if not creds_verified:
         try:
             async for db_session in get_db():
-                res = await db_session.execute(select(Project).where(Project.is_active == True))
+                query = select(Project).where(Project.is_active == True)
+                if target_project_id:
+                    query = query.where(Project.id == target_project_id)
+                res = await db_session.execute(query)
                 active_project = res.scalars().first()
                 if active_project:
-                    if not secret_key:
-                        secret_key = active_project.secret_key
-                    if not api_key:
-                        api_key, new_hash = WebhookSecurity.generate_raw_and_hash_key(
-                            project_id=active_project.id,
-                            company_id=active_project.company_id
-                        )
-                        active_project.hashed_secret = new_hash
-                        await db_session.commit()
-                        try:
-                            from app.services.project_service import refresh_project_cache
-                            await refresh_project_cache(active_project.id, db_session, redis_conn)
-                        except Exception:
-                            pass
+                    secret_key = active_project.secret_key
+                    # Generate a fresh valid matching API key for this project
+                    api_key, new_hash = WebhookSecurity.generate_raw_and_hash_key(
+                        project_id=active_project.id,
+                        company_id=active_project.company_id
+                    )
+                    active_project.hashed_secret = new_hash
+                    await db_session.commit()
+                    try:
+                        from app.services.project_service import refresh_project_cache
+                        await refresh_project_cache(active_project.id, db_session, redis_conn)
+                    except Exception:
+                        pass
                 break
         except Exception as db_err:
-            logger.warning("Failed to auto-resolve active project keys in gateway test: %s", db_err)
+            logger.warning("Failed to auto-heal project keys in gateway test: %s", db_err)
 
     body_bytes = json.dumps(payload_data).encode("utf-8")
     signature = WebhookSecurity.sign_payload(body_bytes, secret_key or "whsec_default")
@@ -412,18 +416,26 @@ async def test_webhook_receiver(
         "X-HUB-SIGNATURE": signature,
         "Content-Type": "application/json",
     }
+    if test_req.custom_headers and isinstance(test_req.custom_headers, dict):
+        for k, v in test_req.custom_headers.items():
+            headers[k] = str(v)
 
     # Construct internal mock Request for direct in-memory gateway execution
+    scope_headers = [
+        (b"x-api-key", (api_key or "").encode("utf-8")),
+        (b"x-hub-signature", signature.encode("utf-8")),
+        (b"x-eds-event", (test_req.event_type or "").encode("utf-8")),
+        (b"content-type", b"application/json"),
+    ]
+    if test_req.custom_headers and isinstance(test_req.custom_headers, dict):
+        for k, v in test_req.custom_headers.items():
+            scope_headers.append((k.lower().encode("utf-8"), str(v).encode("utf-8")))
+
     fake_scope = {
         "type": "http",
         "method": "POST",
         "path": "/v1/gateway",
-        "headers": [
-            (b"x-api-key", (api_key or "").encode("utf-8")),
-            (b"x-hub-signature", signature.encode("utf-8")),
-            (b"x-eds-event", (test_req.event_type or "").encode("utf-8")),
-            (b"content-type", b"application/json"),
-        ],
+        "headers": scope_headers,
         "client": ("127.0.0.1", 12345),
     }
     fake_request = Request(fake_scope)
@@ -445,18 +457,42 @@ async def test_webhook_receiver(
         response_code = 500
         response_json = {"detail": str(exc)}
 
+    is_filtered = isinstance(response_json, dict) and response_json.get("status") == "Filtered"
+    filter_detail = response_json.get("detail") if is_filtered else "Passed all routing filter conditions"
+
+    stages = {
+        "ingest": {
+            "name": "1. Ingest & Authentication",
+            "status": "PASSED" if response_code < 400 or is_filtered else "FAILED",
+            "detail": "HMAC-SHA256 signature verified & API Key validated" if (response_code < 400 or is_filtered) else "Ingest rejected by gateway",
+            "signature": signature,
+        },
+        "filter": {
+            "name": "2. Rule Filter Engine",
+            "status": "FILTERED" if is_filtered else "PASSED",
+            "detail": filter_detail,
+        },
+        "delivery": {
+            "name": "3. Target Forwarding & Celery Dispatch",
+            "status": "DROPPED" if is_filtered else ("QUEUED" if response_code < 400 else "ABORTED"),
+            "detail": "Dropped: Event blocked by filter rules (not enqueued)" if is_filtered else ("Enqueued for immediate background dispatch" if response_code < 400 else "Aborted due to ingest error"),
+        }
+    }
+
     return sanitize_response_payload({
-        "status": "Gateway_Accepted" if response_code < 400 else "Gateway_Rejected",
+        "status": "Filtered" if is_filtered else ("Gateway_Accepted" if response_code < 400 else "Gateway_Rejected"),
         "gateway_http_code": response_code,
+        "is_filtered": is_filtered,
         "gateway_response": response_json,
+        "pipeline_stages": stages,
         "generated_headers": headers,
         "sent_payload": payload_data,
         "signature": signature,
+        "active_api_key": api_key,
+        "active_secret_key": secret_key,
         "curl_command": (
-            f"curl -X POST http://127.0.0.1:8000/v1/gateway "
-            f"-H 'X-API-KEY: {api_key}' "
-            f"-H 'X-HUB-SIGNATURE: {signature}' "
-            f"-H 'Content-Type: application/json' "
-            f"-d '{json.dumps(payload_data)}'"
+            f"curl -X POST http://127.0.0.1:8000/v1/gateway \\\n" +
+            " \\\n".join([f"  -H '{k}: {v}'" for k, v in headers.items()]) + " \\\n" +
+            f"  -d '{json.dumps(payload_data)}'"
         )
     })

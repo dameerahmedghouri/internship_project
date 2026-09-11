@@ -125,7 +125,8 @@ function FilterDropdown({ value, onChange, options, minWidth = '130px' }) {
 
       {isOpen && (
         <div 
-          className="absolute left-0 top-full mt-1.5 rounded-xl border border-zinc-700/80 bg-[#161618] p-1 shadow-2xl z-50 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-100 max-h-64 overflow-y-auto"
+          onMouseDown={(e) => e.stopPropagation()}
+          className="absolute left-0 top-full mt-1.5 rounded-xl border border-zinc-700/80 bg-[#161618] p-1 shadow-2xl z-50 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-100 max-h-64 overflow-y-auto custom-scrollbar"
           style={{ minWidth: '150px', width: 'max-content' }}
         >
           {options.map((opt) => {
@@ -690,7 +691,7 @@ export default function LogsPage({ projectId, embedded = false }) {
 
       {/* 📈 2. Real-Time Analytics Traffic Area Chart (With Peak Badge & Wave) */}
       {showChart && (
-        <div className="mb-6 max-w-6xl mx-auto w-full">
+        <div className="mb-3.5 w-full">
           <LogTrafficAreaChart 
             logs={logs} 
             timeFilter={timeFilter} 

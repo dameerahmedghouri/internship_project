@@ -366,6 +366,8 @@ export default function SettingsPage() {
                     <img
                       src={profileForm.avatarUrl}
                       alt="Avatar"
+                      referrerPolicy="no-referrer"
+                      crossOrigin="anonymous"
                       style={{ width:'64px', height:'64px', borderRadius:'16px', objectFit:'cover', border:`2px solid ${C.accent}` }}
                       onError={(e) => { e.currentTarget.src = `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(profileForm.companyName || 'EDS')}`; }}
                     />

@@ -18,7 +18,14 @@ import {
   ArrowRight,
   Send,
   FileJson,
-  Filter
+  Filter,
+  FlaskConical,
+  Play,
+  Sparkles,
+  CheckCircle,
+  XCircle,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import apiClient from '@/api/client';
 import { API_ENDPOINTS } from '@/utils/constants';
@@ -33,6 +40,13 @@ export default function EventConfigTab({ project, onRefresh }) {
   // Modal state for Add/Edit Event Rule
   const [showModal, setShowModal] = useState(false);
   const [editingConfigId, setEditingConfigId] = useState(null);
+
+  // Filter Rule Live Tester State
+  const [showFilterTester, setShowFilterTester] = useState(false);
+  const [testPayloadStr, setTestPayloadStr] = useState('{\n  "order_id": "ord_1001",\n  "amount": 150,\n  "status": "paid"\n}');
+  const [testHeadersStr, setTestHeadersStr] = useState('{\n  "x-source": "stripe",\n  "user-agent": "Hookdeck/1.0"\n}');
+  const [testFilterResult, setTestFilterResult] = useState(null);
+  const [evaluatingTest, setEvaluatingTest] = useState(false);
 
   // Project API Credentials State
   const [apiKey, setApiKey] = useState('');
@@ -113,8 +127,12 @@ export default function EventConfigTab({ project, onRefresh }) {
         { key: 'event_id', type: 'string' },
         { key: 'status', type: 'string' }
       ],
+      filters: [],
+      filter_strategy: 'and',
       is_active: true,
     });
+    setTestFilterResult(null);
+    setShowFilterTester(false);
     setShowModal(true);
   };
 
@@ -141,14 +159,23 @@ export default function EventConfigTab({ project, onRefresh }) {
       : (config.filters?.rules || (Array.isArray(config.metadata_json?.filters) ? config.metadata_json.filters : []));
     const existingStrategy = (config.filters && !Array.isArray(config.filters) && config.filters.strategy) || 'and';
 
+    const normalizedFilters = (Array.isArray(existingFilters) ? existingFilters : []).map(f => ({
+      scope: f.scope || (f.property?.toLowerCase().startsWith('headers.') ? 'headers' : (f.property?.toLowerCase().startsWith('query.') ? 'query' : 'body')),
+      property: f.property || '',
+      operator: f.operator || 'equals',
+      value: f.value ?? '',
+    }));
+
     setEventForm({
       event_type: config.event_type,
       target_urls: urls,
       payload_rules: rules.length ? rules : [{ key: 'order_id', type: 'string' }],
-      filters: Array.isArray(existingFilters) ? existingFilters : [],
+      filters: normalizedFilters,
       filter_strategy: existingStrategy,
       is_active: config.is_active ?? true,
     });
+    setTestFilterResult(null);
+    setShowFilterTester(false);
     setShowModal(true);
   };
 
@@ -194,9 +221,13 @@ export default function EventConfigTab({ project, onRefresh }) {
 
   // Dynamic Filter Rule handlers
   const handleAddFilter = () => {
+    const firstKey = eventForm.payload_rules?.[0]?.key || '';
     setEventForm(prev => ({
       ...prev,
-      filters: [...(prev.filters || []), { property: '', operator: 'equals', value: '' }],
+      filters: [
+        ...(prev.filters || []),
+        { scope: 'body', property: firstKey, operator: 'equals', value: '', isCustom: !firstKey }
+      ],
     }));
   };
 
@@ -213,6 +244,57 @@ export default function EventConfigTab({ project, onRefresh }) {
       ...prev,
       filters: (prev.filters || []).filter((_, i) => i !== index),
     }));
+  };
+
+  // Run in-modal Live Filter Test against Backend Engine
+  const handleRunFilterTest = async () => {
+    let payload = {};
+    let headers = {};
+    try {
+      payload = JSON.parse(testPayloadStr);
+    } catch {
+      alert('Invalid JSON in Sample Payload');
+      return;
+    }
+    try {
+      headers = JSON.parse(testHeadersStr || '{}');
+    } catch {
+      alert('Invalid JSON in Sample Headers');
+      return;
+    }
+
+    setEvaluatingTest(true);
+    setTestFilterResult(null);
+
+    const cleanFilters = (eventForm.filters || [])
+      .filter(f => f.property && f.property.trim())
+      .map(f => ({
+        scope: f.scope || 'body',
+        property: f.property.trim(),
+        operator: f.operator || 'equals',
+        value: f.value ?? '',
+      }));
+
+    const filtersPayload = cleanFilters.length
+      ? (eventForm.filter_strategy === 'or' ? { strategy: 'or', rules: cleanFilters } : cleanFilters)
+      : null;
+
+    try {
+      const { data } = await apiClient.post('/v1/projects/test-filter', {
+        filters: filtersPayload || [],
+        payload,
+        headers,
+      });
+      setTestFilterResult(data);
+    } catch (err) {
+      setTestFilterResult({
+        passed: false,
+        reason: err.response?.data?.detail || err.message || 'Filter evaluation failed',
+        evaluations: []
+      });
+    } finally {
+      setEvaluatingTest(false);
+    }
   };
 
   // Save Event Rule (Add or Edit)
@@ -233,6 +315,7 @@ export default function EventConfigTab({ project, onRefresh }) {
       const cleanFilters = (eventForm.filters || [])
         .filter(f => f.property && f.property.trim())
         .map(f => ({
+          scope: f.scope || 'body',
           property: f.property.trim(),
           operator: f.operator || 'equals',
           value: f.value ?? '',
@@ -675,20 +758,20 @@ export default function EventConfigTab({ project, onRefresh }) {
                 </div>
               </div>
 
-              {/* 🎯 Dynamic Filter Rules (Hookdeck Rule Engine) */}
-              <div className="rounded-2xl border border-purple-500/20 bg-purple-500/5 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* 🎯 Dynamic Filter Rules (Hookdeck Enterprise Engine) */}
+              <div className="rounded-2xl border border-purple-500/20 bg-purple-500/5 p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <label className="font-bold text-purple-700 dark:text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <label className="font-bold text-purple-700 dark:text-purple-300 uppercase tracking-wider flex items-center gap-1.5 text-xs">
                       <Filter className="h-3.5 w-3.5" />
                       Dynamic Filter Rules (Hookdeck Engine)
                     </label>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                      Only forward webhooks if incoming data satisfies these conditions. Unmatched events will be logged as FILTERED.
+                      Conditionally route or drop webhooks. Evaluate against Body, Headers, or Query params before forwarding.
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {/* Strategy toggle */}
                     <div className="flex items-center rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-0.5 text-[11px]">
                       <button
@@ -707,6 +790,21 @@ export default function EventConfigTab({ project, onRefresh }) {
                       </button>
                     </div>
 
+                    {/* Test Playground Toggle Button */}
+                    <button
+                      type="button"
+                      onClick={() => setShowFilterTester(!showFilterTester)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-bold transition text-[11px] ${
+                        showFilterTester
+                          ? 'border-indigo-500 bg-indigo-500/20 text-indigo-300'
+                          : 'border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:border-purple-500'
+                      }`}
+                    >
+                      <FlaskConical className="h-3.5 w-3.5 text-indigo-400" />
+                      <span>{showFilterTester ? 'Hide Tester' : 'Live Filter Tester'}</span>
+                      {showFilterTester ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                    </button>
+
                     <button
                       type="button"
                       onClick={handleAddFilter}
@@ -718,61 +816,391 @@ export default function EventConfigTab({ project, onRefresh }) {
                   </div>
                 </div>
 
+                {/* Filter Rules List */}
                 {(!eventForm.filters || eventForm.filters.length === 0) ? (
                   <div className="p-3 text-center rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
                     No active filter conditions. All incoming payloads for this event type will be delivered.
                   </div>
                 ) : (
-                  <div className="space-y-2">
-                    {eventForm.filters.map((filter, fIdx) => (
-                      <div key={fIdx} className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-white dark:bg-zinc-900 p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800">
-                        <input
-                          type="text"
-                          required
-                          placeholder="Property path (e.g. status, order.amount, headers.x-event)"
-                          value={filter.property}
-                          onChange={(e) => handleUpdateFilter(fIdx, 'property', e.target.value)}
-                          className="flex-1 min-w-[160px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
-                        />
+                  <div className="space-y-2.5">
+                    {eventForm.filters.map((filter, fIdx) => {
+                      const configuredKeys = (eventForm.payload_rules || []).filter(r => r.key && r.key.trim());
+                      const matchedRule = configuredKeys.find(r => r.key.trim() === (filter.property || '').trim());
+                      const configuredType = matchedRule?.type || null;
+                      const isUnary = ['exists', 'not_exists', 'is_null', 'is_not_null', 'is_empty', 'is_not_empty', 'is_true', 'is_false'].includes(filter.operator);
 
-                        <select
-                          value={filter.operator || 'equals'}
-                          onChange={(e) => handleUpdateFilter(fIdx, 'operator', e.target.value)}
-                          className="w-36 rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
-                        >
-                          <option value="equals">equals (==)</option>
-                          <option value="not_equals">not equals (!=)</option>
-                          <option value="contains">contains</option>
-                          <option value="not_contains">not contains</option>
-                          <option value="greater_than">greater than (&gt;)</option>
-                          <option value="less_than">less than (&lt;)</option>
-                          <option value="gte">&gt;=</option>
-                          <option value="lte">&lt;=</option>
-                          <option value="in">is in (list)</option>
-                          <option value="is_not_empty">is not empty</option>
-                          <option value="is_empty">is empty</option>
-                        </select>
+                      // Check for real-time type mismatches
+                      let typeAlert = null;
+                      if (configuredType && filter.property) {
+                        const rawType = configuredType.toLowerCase();
+                        const op = filter.operator || 'equals';
+                        const val = String(filter.value ?? '').trim();
 
-                        {filter.operator !== 'is_empty' && filter.operator !== 'is_not_empty' && (
-                          <input
-                            type="text"
-                            placeholder="Value (e.g. paid, 500, active)"
-                            value={filter.value ?? ''}
-                            onChange={(e) => handleUpdateFilter(fIdx, 'value', e.target.value)}
-                            className="flex-1 min-w-[140px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
-                          />
-                        )}
+                        if (rawType.includes('str') && ['greater_than', 'less_than', 'gte', 'lte'].includes(op)) {
+                          typeAlert = {
+                            color: 'amber',
+                            text: `Key "${filter.property}" is configured as String, but you selected a numeric operator (${op}). Non-numeric string data will fail evaluation.`
+                          };
+                        } else if ((rawType.includes('num') || rawType.includes('int') || rawType.includes('float')) && 
+                                   val && isNaN(Number(val)) && !isUnary && !['is_type', 'in', 'not_in', 'regex'].includes(op)) {
+                          typeAlert = {
+                            color: 'rose',
+                            text: `Key "${filter.property}" is configured as Number, but entered value "${val}" is not a valid number.`
+                          };
+                        } else if (rawType.includes('bool') && val && !['true', 'false', '1', '0'].includes(val.toLowerCase()) && !isUnary && op !== 'is_type') {
+                          typeAlert = {
+                            color: 'purple',
+                            text: `Key "${filter.property}" is configured as Boolean. Enter "true" or "false", or use operator "is true / is false".`
+                          };
+                        }
+                      }
 
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveFilter(fIdx)}
-                          className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg transition shrink-0"
-                          title="Remove Filter Rule"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                      return (
+                        <div key={fIdx} className="space-y-1.5 bg-white dark:bg-zinc-900 p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm">
+                          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                            {/* Scope Selector */}
+                            <select
+                              value={filter.scope || 'body'}
+                              onChange={(e) => {
+                                handleUpdateFilter(fIdx, 'scope', e.target.value);
+                                if (e.target.value === 'body' && configuredKeys.length > 0) {
+                                  handleUpdateFilter(fIdx, 'property', configuredKeys[0].key);
+                                  handleUpdateFilter(fIdx, 'isCustom', false);
+                                }
+                              }}
+                              className="w-28 rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 font-sans font-bold text-xs text-purple-600 dark:text-purple-400 outline-none focus:border-purple-500 shrink-0"
+                            >
+                              <option value="body">📦 Body</option>
+                              <option value="headers">🏷️ Headers</option>
+                              <option value="query">🔍 Query</option>
+                            </select>
+
+                            {/* Property Selector: Dropdown from Schema Keys OR Custom dot-path input */}
+                            {filter.scope === 'body' ? (
+                              !filter.isCustom && configuredKeys.length > 0 ? (
+                                <div className="flex-1 min-w-[180px] flex items-center gap-1.5">
+                                  <select
+                                    value={matchedRule ? filter.property : '__custom__'}
+                                    onChange={(e) => {
+                                      if (e.target.value === '__custom__') {
+                                        handleUpdateFilter(fIdx, 'isCustom', true);
+                                      } else {
+                                        handleUpdateFilter(fIdx, 'property', e.target.value);
+                                        handleUpdateFilter(fIdx, 'isCustom', false);
+                                      }
+                                    }}
+                                    className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
+                                  >
+                                    <optgroup label="Configured Payload Keys">
+                                      {configuredKeys.map((rule, rIdx) => (
+                                        <option key={rIdx} value={rule.key}>
+                                          {rule.key} ({rule.type})
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                    <optgroup label="Custom Dot-Path">
+                                      <option value="__custom__">✏️ Custom property path...</option>
+                                    </optgroup>
+                                  </select>
+
+                                  {configuredType && (
+                                    <span className={`text-[10px] font-mono font-semibold px-2 py-1 rounded-md border shrink-0 ${
+                                      configuredType.includes('num') || configuredType.includes('int') || configuredType.includes('float')
+                                        ? 'bg-amber-500/10 text-amber-500 border-amber-500/20'
+                                        : configuredType.includes('bool')
+                                        ? 'bg-purple-500/10 text-purple-400 border-purple-500/20'
+                                        : configuredType.includes('arr') || configuredType.includes('list')
+                                        ? 'bg-blue-500/10 text-blue-400 border-blue-500/20'
+                                        : configuredType.includes('obj')
+                                        ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20'
+                                        : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                    }`}>
+                                      {configuredType}
+                                    </span>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateFilter(fIdx, 'isCustom', true)}
+                                    title="Type custom dot-notation path"
+                                    className="p-1 text-zinc-400 hover:text-purple-400 rounded transition shrink-0"
+                                  >
+                                    <Edit3 size={13} />
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex-1 min-w-[180px] flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    required
+                                    placeholder="key path (e.g. status, user.id)"
+                                    value={filter.property}
+                                    onChange={(e) => handleUpdateFilter(fIdx, 'property', e.target.value)}
+                                    className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
+                                  />
+                                  {configuredKeys.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleUpdateFilter(fIdx, 'isCustom', false);
+                                        if (!matchedRule && configuredKeys.length > 0) {
+                                          handleUpdateFilter(fIdx, 'property', configuredKeys[0].key);
+                                        }
+                                      }}
+                                      title="Pick from configured keys"
+                                      className="text-[11px] font-sans font-semibold text-purple-500 dark:text-purple-400 hover:underline px-1.5 py-0.5 shrink-0"
+                                    >
+                                      Select Key
+                                    </button>
+                                  )}
+                                </div>
+                              )
+                            ) : filter.scope === 'headers' ? (
+                              <input
+                                type="text"
+                                required
+                                placeholder="header (e.g. x-event, content-type)"
+                                value={filter.property}
+                                onChange={(e) => handleUpdateFilter(fIdx, 'property', e.target.value)}
+                                className="flex-1 min-w-[150px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
+                              />
+                            ) : (
+                              <input
+                                type="text"
+                                required
+                                placeholder="param (e.g. source, env)"
+                                value={filter.property}
+                                onChange={(e) => handleUpdateFilter(fIdx, 'property', e.target.value)}
+                                className="flex-1 min-w-[150px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
+                              />
+                            )}
+
+                            {/* Operator Selector with Coding Optgroups */}
+                            <select
+                              value={filter.operator || 'equals'}
+                              onChange={(e) => handleUpdateFilter(fIdx, 'operator', e.target.value)}
+                              className="w-44 rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500 shrink-0"
+                            >
+                              <optgroup label="Coding Comparisons">
+                                <option value="equals">== (equals)</option>
+                                <option value="not_equals">!= (not equals)</option>
+                                <option value="greater_than">&gt; (greater than)</option>
+                                <option value="less_than">&lt; (less than)</option>
+                                <option value="gte">&gt;= (greater or eq)</option>
+                                <option value="lte">&lt;= (less or eq)</option>
+                              </optgroup>
+                              <optgroup label="Text & String Methods">
+                                <option value="contains">contains</option>
+                                <option value="not_contains">not contains</option>
+                                <option value="starts_with">starts with</option>
+                                <option value="ends_with">ends with</option>
+                                <option value="regex">regex pattern</option>
+                              </optgroup>
+                              <optgroup label="Lists & Arrays">
+                                <option value="in">is in (list)</option>
+                                <option value="not_in">is not in (list)</option>
+                              </optgroup>
+                              <optgroup label="Null, Presence & Types">
+                                <option value="exists">exists</option>
+                                <option value="not_exists">not exists</option>
+                                <option value="is_null">is null</option>
+                                <option value="is_not_null">is not null</option>
+                                <option value="is_empty">is empty</option>
+                                <option value="is_not_empty">is not empty</option>
+                                <option value="is_true">is true</option>
+                                <option value="is_false">is false</option>
+                                <option value="is_type">typeof (type check)</option>
+                              </optgroup>
+                            </select>
+
+                            {/* Value Input */}
+                            {isUnary ? (
+                              <div className="flex-1 min-w-[120px] px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/60 text-zinc-400 font-mono text-[11px] italic text-center">
+                                no value needed
+                              </div>
+                            ) : filter.operator === 'is_type' ? (
+                              <select
+                                value={filter.value || 'string'}
+                                onChange={(e) => handleUpdateFilter(fIdx, 'value', e.target.value)}
+                                className="flex-1 min-w-[120px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
+                              >
+                                <option value="string">string</option>
+                                <option value="number">number</option>
+                                <option value="boolean">boolean</option>
+                                <option value="array">array / list</option>
+                                <option value="object">object / dict</option>
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                placeholder={
+                                  ['in', 'not_in'].includes(filter.operator)
+                                    ? 'comma-separated (e.g. paid, active)'
+                                    : filter.operator === 'regex'
+                                    ? 'regex (e.g. ^ord_\\d+$)'
+                                    : (configuredType && (configuredType.includes('num') || configuredType.includes('int') || configuredType.includes('float')))
+                                    ? 'numeric (e.g. 100, 49.99)'
+                                    : (configuredType && configuredType.includes('bool'))
+                                    ? 'true or false'
+                                    : 'value (e.g. active, 100)'
+                                }
+                                value={filter.value ?? ''}
+                                onChange={(e) => handleUpdateFilter(fIdx, 'value', e.target.value)}
+                                className="flex-1 min-w-[130px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
+                              />
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFilter(fIdx)}
+                              className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg transition shrink-0"
+                              title="Remove Filter Rule"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+
+                          {/* Real-time Type Mismatch Warning Alert */}
+                          {typeAlert && (
+                            <div className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-[11px] font-sans border ${
+                              typeAlert.color === 'rose'
+                                ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400'
+                                : typeAlert.color === 'purple'
+                                ? 'bg-purple-500/10 border-purple-500/30 text-purple-600 dark:text-purple-400'
+                                : 'bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400'
+                            }`}>
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                <strong>Type Notice:</strong> {typeAlert.text}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* 🧪 INTERACTIVE IN-MODAL LIVE FILTER TEST PLAYGROUND */}
+                {showFilterTester && (
+                  <div className="rounded-2xl border border-indigo-500/30 bg-[#0d0d12] p-4 space-y-3.5 shadow-lg">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <FlaskConical className="h-4 w-4 text-indigo-400" />
+                        <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                          Live Filter Test Playground
+                        </h4>
                       </div>
-                    ))}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTestPayloadStr(generateSampleJson());
+                          setTestHeadersStr('{\n  "x-source": "stripe",\n  "content-type": "application/json"\n}');
+                        }}
+                        className="text-[11px] font-semibold text-indigo-400 hover:underline flex items-center gap-1"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span>Load Sample Schema Data</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Test Payload JSON (Body)
+                        </label>
+                        <textarea
+                          rows={5}
+                          value={testPayloadStr}
+                          onChange={(e) => setTestPayloadStr(e.target.value)}
+                          className="w-full p-2.5 rounded-xl border border-zinc-800 bg-[#09090b] font-mono text-xs text-zinc-200 outline-none focus:border-indigo-500 custom-scrollbar resize-y"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                          Test Headers JSON (Headers)
+                        </label>
+                        <textarea
+                          rows={5}
+                          value={testHeadersStr}
+                          onChange={(e) => setTestHeadersStr(e.target.value)}
+                          className="w-full p-2.5 rounded-xl border border-zinc-800 bg-[#09090b] font-mono text-xs text-zinc-200 outline-none focus:border-indigo-500 custom-scrollbar resize-y"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-[11px] text-zinc-500">
+                        Tests current rule list against sample data with exact gateway filter logic
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={evaluatingTest}
+                        onClick={handleRunFilterTest}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow transition active:scale-95 disabled:opacity-50"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>{evaluatingTest ? 'Evaluating...' : 'Evaluate Filters'}</span>
+                      </button>
+                    </div>
+
+                    {/* Test Result Evaluation Card */}
+                    {testFilterResult && (
+                      <div className={`p-3.5 rounded-xl border space-y-2.5 font-sans ${
+                        testFilterResult.passed
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                          : 'bg-purple-500/10 border-purple-500/30 text-purple-300'
+                      }`}>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            {testFilterResult.passed ? (
+                              <CheckCircle className="h-4 w-4 text-emerald-400" />
+                            ) : (
+                              <Filter className="h-4 w-4 text-purple-400" />
+                            )}
+                            <span className="text-xs font-bold">
+                              {testFilterResult.passed ? '✓ PASSED (ACCEPTED)' : '⊘ FILTERED (DROPPED)'}
+                            </span>
+                          </div>
+                          <span className="text-[11px] font-mono opacity-80">
+                            {testFilterResult.passed ? 'Webhook would be dispatched' : 'Webhook would be dropped without enqueueing'}
+                          </span>
+                        </div>
+
+                        <p className="text-xs font-mono bg-black/30 p-2 rounded-lg break-all">
+                          {testFilterResult.reason}
+                        </p>
+
+                        {/* Individual Rule Breakdown */}
+                        {testFilterResult.evaluations && testFilterResult.evaluations.length > 0 && (
+                          <div className="space-y-1 pt-1 border-t border-white/10">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block mb-1">
+                              Rule-by-Rule Breakdown:
+                            </span>
+                            {testFilterResult.evaluations.map((ev, eIdx) => (
+                              <div key={eIdx} className="flex items-center justify-between text-[11px] font-mono bg-black/20 px-2.5 py-1.5 rounded-md">
+                                <div className="flex items-center gap-2">
+                                  {ev.passed ? (
+                                    <span className="text-emerald-400 font-bold">✓</span>
+                                  ) : (
+                                    <span className="text-rose-400 font-bold">✗</span>
+                                  )}
+                                  <span className="text-zinc-300">
+                                    [{ev.rule?.scope || 'body'}] {ev.rule?.property} {ev.rule?.operator} {ev.rule?.value ? `"${ev.rule.value}"` : ''}
+                                  </span>
+                                </div>
+                                <span className={ev.passed ? 'text-emerald-400' : 'text-rose-400'}>
+                                  {ev.reason}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

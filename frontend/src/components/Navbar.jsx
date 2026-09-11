@@ -114,22 +114,30 @@ export default function Navbar() {
             <img
               src={user.profile_image}
               alt="Profile"
+              referrerPolicy="no-referrer"
+              crossOrigin="anonymous"
               style={{
                 width: '28px', height: '28px', borderRadius: '8px',
                 objectFit: 'cover', border: `1px solid ${C.border}`, flexShrink: 0,
               }}
-              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+                const sibling = e.currentTarget.parentElement?.querySelector('.avatar-fallback');
+                if (sibling) sibling.style.display = 'flex';
+              }}
             />
-          ) : (
-            <div style={{
+          ) : null}
+          <div
+            className="avatar-fallback"
+            style={{
               width: '28px', height: '28px', borderRadius: '8px',
-              background: C.accent, display: 'flex', alignItems: 'center',
+              background: C.accent, display: user?.profile_image ? 'none' : 'flex', alignItems: 'center',
               justifyContent: 'center', color: '#050505',
               fontWeight: 800, fontSize: '11px', flexShrink: 0,
-            }}>
-              {userInitials}
-            </div>
-          )}
+            }}
+          >
+            {userInitials}
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             <span style={{ fontSize: '12px', fontWeight: 700, color: C.textSec, maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {user?.company_name || 'Organization'}

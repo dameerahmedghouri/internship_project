@@ -210,15 +210,69 @@ button, input, select, textarea {
 button { cursor: pointer; }
 
 /* ============================================================
-   CUSTOM SCROLLBAR — Charcoal Matte
+   CUSTOM SCROLLBAR — Charcoal Matte & High Usability
    ============================================================ */
-::-webkit-scrollbar        { width: 5px; height: 5px; }
-::-webkit-scrollbar-track  { background: var(--ch-canvas); }
-::-webkit-scrollbar-thumb  {
-  background: var(--ch-border-hover);
-  border-radius: 99px;
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #52525b transparent;
 }
-::-webkit-scrollbar-thumb:hover { background: #3A3A3F; }
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3f3f46;
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #71717a;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: #10b981;
+}
+
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #52525b transparent;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: rgba(18, 18, 20, 0.6);
+  border-radius: 8px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #52525b;
+  border-radius: 8px;
+  border: 2px solid #161618;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #a1a1aa;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:active {
+  background: #10b981;
+}
 
 /* ============================================================
    GLOBAL COMPONENT UTILITY CLASSES

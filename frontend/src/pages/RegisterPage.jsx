@@ -192,6 +192,7 @@ export default function RegisterPage() {
           {/* Right Form Panel */}
           <div className="flex items-center justify-center bg-[#09090b] p-8 sm:p-12">
             <div className="w-full max-w-sm">
+              {/* Header Branding */}
               <div className="flex items-center gap-3.5 mb-7">
                 <div className="flex items-center justify-center p-1.5 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-inner">
                   <BrandLogo size={42} />
@@ -202,30 +203,7 @@ export default function RegisterPage() {
                 </div>
               </div>
 
-              {/* 🌟 GOOGLE SIGN-UP BUTTON */}
-              <button
-                type="button"
-                onClick={handleGoogleClick}
-                disabled={googleLoading || loading}
-                className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-zinc-700/80 bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 text-xs font-bold shadow-sm transition active:scale-[0.99] cursor-pointer disabled:opacity-50"
-              >
-                {googleLoading ? (
-                  <Loader2 size={16} className="animate-spin text-emerald-400" />
-                ) : (
-                  <GoogleIcon />
-                )}
-                <span>Sign Up with Google / Gmail</span>
-              </button>
-
-              {/* Divider */}
-              <div className="flex items-center my-5">
-                <div className="flex-1 border-t border-zinc-800" />
-                <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                  Or register with email
-                </span>
-                <div className="flex-1 border-t border-zinc-800" />
-              </div>
-
+              {/* Registration Form (Top) */}
               <form className="space-y-3.5" onSubmit={handleSubmit}>
                 <div>
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1" htmlFor="name">
@@ -250,7 +228,7 @@ export default function RegisterPage() {
                     id="email"
                     type="email"
                     required
-                    placeholder="name@company.com"
+                    placeholder="dameerahmedghouri05@gmail.com"
                     className="h-11 w-full rounded-xl border border-zinc-800 bg-[#121214] px-3.5 text-xs text-zinc-100 outline-none transition focus:border-emerald-500"
                     value={form.email}
                     onChange={updateField('email')}
@@ -286,7 +264,7 @@ export default function RegisterPage() {
                 )}
 
                 <button 
-                  className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#10b981] hover:bg-[#059669] text-zinc-950 font-bold text-xs tracking-wide shadow-md transition active:scale-[0.98] disabled:opacity-50 mt-1" 
+                  className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#10b981] hover:bg-[#059669] text-zinc-950 font-bold text-xs tracking-wide shadow-md transition active:scale-[0.98] disabled:opacity-50 mt-1 cursor-pointer" 
                   type="submit" 
                   disabled={loading || googleLoading}
                 >
@@ -303,6 +281,30 @@ export default function RegisterPage() {
                   )}
                 </button>
               </form>
+
+              {/* Divider (Below Registration Form) */}
+              <div className="flex items-center my-5">
+                <div className="flex-1 border-t border-zinc-800" />
+                <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  Or sign up with
+                </span>
+                <div className="flex-1 border-t border-zinc-800" />
+              </div>
+
+              {/* 🌟 GOOGLE SIGN-UP BUTTON (Placed underneath form) */}
+              <button
+                type="button"
+                onClick={handleGoogleClick}
+                disabled={googleLoading || loading}
+                className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-zinc-700/80 bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 text-xs font-bold shadow-sm transition active:scale-[0.99] cursor-pointer disabled:opacity-50 hover:border-zinc-600"
+              >
+                {googleLoading ? (
+                  <Loader2 size={16} className="animate-spin text-emerald-400" />
+                ) : (
+                  <GoogleIcon />
+                )}
+                <span>Sign Up with Google</span>
+              </button>
 
               <div className="mt-6 text-center text-xs text-zinc-400">
                 Already registered?{' '}

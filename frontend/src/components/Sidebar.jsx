@@ -395,21 +395,29 @@ export default function Sidebar() {
               <img
                 src={user.profile_image}
                 alt="Profile"
+                referrerPolicy="no-referrer"
+                crossOrigin="anonymous"
                 style={{
                   width: '28px', height: '28px', borderRadius: '8px',
                   objectFit: 'cover', border: `1px solid ${C.border}`, flexShrink: 0,
                 }}
-                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                  const sibling = e.currentTarget.parentElement?.querySelector('.sidebar-avatar-fallback');
+                  if (sibling) sibling.style.display = 'flex';
+                }}
               />
-            ) : (
-              <div style={{
+            ) : null}
+            <div
+              className="sidebar-avatar-fallback"
+              style={{
                 width: '28px', height: '28px', borderRadius: '8px',
-                background: C.accent, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: C.accent, display: user?.profile_image ? 'none' : 'flex', alignItems: 'center', justifyContent: 'center',
                 color: '#050505', fontWeight: 800, fontSize: '11px', flexShrink: 0,
-              }}>
-                {userInitials}
-              </div>
-            )}
+              }}
+            >
+              {userInitials}
+            </div>
             <div style={{ overflow: 'hidden' }}>
               <div style={{ fontSize: '11px', fontWeight: 700, color: C.textPrimary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '95px' }}>
                 {user?.email || 'Admin Operator'}

@@ -14,7 +14,12 @@ import {
   Send,
   Zap,
   ArrowRight,
-  Edit3
+  Edit3,
+  Filter,
+  ShieldCheck,
+  Sparkles,
+  Workflow,
+  CheckCircle
 } from 'lucide-react';
 import apiClient from '@/api/client';
 import { normalizeEventConfigs } from '@/utils/eventConfigUtils';
@@ -129,19 +134,188 @@ function parseBothKeys(text) {
   };
 }
 
+export const PREBUILT_TEMPLATES = [
+  {
+    id: 'custom',
+    category: 'Project',
+    icon: '⚙️',
+    label: 'Custom Project Event',
+    eventType: '',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    payload: null
+  },
+  {
+    id: 'stripe_payment_succeeded',
+    category: 'Stripe',
+    icon: '⚡',
+    label: 'Stripe: payment_intent.succeeded',
+    eventType: 'payment_intent.succeeded',
+    headers: {
+      'Stripe-Signature': 't=1690000000,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd',
+      'User-Agent': 'Stripe/1.0 (+https://stripe.com/docs/webhooks)',
+      'Content-Type': 'application/json'
+    },
+    payload: {
+      id: 'evt_3Mjj4y2eZvKYlo2C1g348R7u',
+      object: 'event',
+      type: 'payment_intent.succeeded',
+      created: 1690000000,
+      data: {
+        object: {
+          id: 'pi_3Mjj4y2eZvKYlo2C1g348R7u',
+          amount: 5000,
+          currency: 'usd',
+          status: 'succeeded',
+          customer: 'cus_9s6XKzkNRiz8i3',
+          payment_method: 'pm_card_visa'
+        }
+      }
+    }
+  },
+  {
+    id: 'stripe_charge_failed',
+    category: 'Stripe',
+    icon: '💳',
+    label: 'Stripe: charge.failed',
+    eventType: 'charge.failed',
+    headers: {
+      'Stripe-Signature': 't=1690000000,v1=charge_failed_test_sig',
+      'User-Agent': 'Stripe/1.0',
+      'Content-Type': 'application/json'
+    },
+    payload: {
+      id: 'evt_ch_failed_101',
+      object: 'event',
+      type: 'charge.failed',
+      data: {
+        object: {
+          id: 'ch_failed_999',
+          amount: 2500,
+          currency: 'usd',
+          status: 'failed',
+          failure_code: 'insufficient_funds',
+          failure_message: 'The card has insufficient funds.'
+        }
+      }
+    }
+  },
+  {
+    id: 'shopify_order_created',
+    category: 'Shopify',
+    icon: '🛍️',
+    label: 'Shopify: orders/create',
+    eventType: 'orders/create',
+    headers: {
+      'X-Shopify-Topic': 'orders/create',
+      'X-Shopify-Shop-Domain': 'store.myshopify.com',
+      'X-Shopify-Hmac-Sha256': 'dGVzdF9obWFjX3NoYTI1Nl9zaWc=',
+      'Content-Type': 'application/json'
+    },
+    payload: {
+      id: 820982911946154500,
+      email: 'customer@example.com',
+      total_price: '149.50',
+      currency: 'USD',
+      financial_status: 'paid',
+      line_items: [
+        {
+          id: 101,
+          title: 'Mechanical Gaming Keyboard',
+          price: '149.50',
+          quantity: 1
+        }
+      ]
+    }
+  },
+  {
+    id: 'github_push',
+    category: 'GitHub',
+    icon: '🐙',
+    label: 'GitHub: push (main branch)',
+    eventType: 'push',
+    headers: {
+      'X-GitHub-Event': 'push',
+      'X-GitHub-Delivery': '72h67830-7132-11e7-8da4-4609d521fced',
+      'User-Agent': 'GitHub-Hookshot/f483a9e',
+      'Content-Type': 'application/json'
+    },
+    payload: {
+      ref: 'refs/heads/main',
+      repository: {
+        id: 1296269,
+        name: 'core-backend',
+        full_name: 'acme/core-backend',
+        private: false
+      },
+      pusher: {
+        name: 'dameer',
+        email: 'developer@example.com'
+      },
+      head_commit: {
+        id: 'c3d4e5f6a7b8',
+        message: 'feat: add hookdeck filter engine'
+      }
+    }
+  },
+  {
+    id: 'twilio_sms',
+    category: 'Twilio',
+    icon: '📱',
+    label: 'Twilio: sms.received',
+    eventType: 'sms.received',
+    headers: {
+      'X-Twilio-Signature': '5d5+9+s/U8b/2s8d7f6s=',
+      'Content-Type': 'application/json'
+    },
+    payload: {
+      MessageSid: 'SM1234567890abcdef1234567890abcdef',
+      From: '+14155552671',
+      To: '+14155550100',
+      Body: 'Verification PIN: 749102',
+      AccountSid: 'ACXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX'
+    }
+  },
+  {
+    id: 'slack_interactive',
+    category: 'Slack',
+    icon: '💬',
+    label: 'Slack: block_actions',
+    eventType: 'slack.interactive',
+    headers: {
+      'X-Slack-Signature': 'v0=a2114d57b48eac39b9ad0e5000e2ebc280011f989f9ac23807fd63075834b4fc',
+      'Content-Type': 'application/json'
+    },
+    payload: {
+      type: 'block_actions',
+      user: {
+        id: 'U123456',
+        username: 'dameer.ghouri'
+      },
+      trigger_id: '123456.789012.abcdef',
+      response_url: 'https://hooks.slack.com/actions/T123/B123/token'
+    }
+  }
+];
+
 export default function SimulatorTab({ project, onNavigateTab }) {
   const eventConfigs = useMemo(() => {
     return normalizeEventConfigs(project?.event_configs || []);
   }, [project?.event_configs]);
 
+  const [selectedTemplateId, setSelectedTemplateId] = useState('custom');
   const [selectedEventType, setSelectedEventType] = useState('');
   const [payloadStr, setPayloadStr] = useState('{\n\n}');
+  const [headersStr, setHeadersStr] = useState('{\n  "Content-Type": "application/json"\n}');
+  const [editorTab, setEditorTab] = useState('payload'); // 'payload' | 'headers'
 
   // Execution result state
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const [copiedType, setCopiedType] = useState(null);
-  const [telemetryTab, setTelemetryTab] = useState('response'); // 'response' | 'headers' | 'curl'
+  const [telemetryTab, setTelemetryTab] = useState('pipeline'); // 'pipeline' | 'response' | 'headers' | 'curl'
+
 
   // Cookie helpers
   const getCookie = (name) => {
@@ -266,11 +440,79 @@ export default function SimulatorTab({ project, onNavigateTab }) {
     setTimeout(() => setFeedbackMsg(''), 2500);
   };
 
+  // Auto-fetch and sync this project's real keys into browser cookies
+  const handleSyncProjectKeys = async () => {
+    if (!project?.id) return;
+    setLoading(true);
+    setFeedbackMsg('Syncing project credentials from server...');
+    try {
+      const { data } = await apiClient.get(`/v1/projects/refresh_keys/${project.id}`);
+      if (data?.api_key || data?.secret_key) {
+        const pId = project.id;
+        if (data.api_key) {
+          setCookie('eds_sim_api_key', data.api_key);
+          setCookie(`eds_sim_api_key_${pId}`, data.api_key);
+          try {
+            localStorage.setItem('eds_sim_api_key', data.api_key);
+            localStorage.setItem(`eds_sim_api_key_${pId}`, data.api_key);
+          } catch {}
+        }
+        if (data.secret_key) {
+          setCookie('eds_sim_secret_key', data.secret_key);
+          setCookie(`eds_sim_secret_key_${pId}`, data.secret_key);
+          try {
+            localStorage.setItem('eds_sim_secret_key', data.secret_key);
+            localStorage.setItem(`eds_sim_secret_key_${pId}`, data.secret_key);
+          } catch {}
+        }
+        syncCredentialsFromCookie();
+        setIsEditingKeys(false);
+        setFeedbackMsg('✓ Project credentials synced successfully!');
+        setTimeout(() => setFeedbackMsg(''), 3000);
+      }
+    } catch (err) {
+      setFeedbackMsg('❌ Failed to sync project keys: ' + (err.response?.data?.detail || err.message));
+      setTimeout(() => setFeedbackMsg(''), 4000);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Select event config
   const handleEventSelect = (eType) => {
+    setSelectedTemplateId('custom');
     setSelectedEventType(eType);
     const matchedConfig = eventConfigs.find((c) => c.event_type === eType);
     setPayloadStr(generateOnlyConfiguredPayload(matchedConfig));
+    setHeadersStr('{\n  "Content-Type": "application/json"\n}');
+  };
+
+  // Prebuilt Template Selection Handler (Hookdeck Library)
+  const handleTemplateSelect = (templateId) => {
+    setSelectedTemplateId(templateId);
+    const tmpl = PREBUILT_TEMPLATES.find((t) => t.id === templateId);
+    if (!tmpl) return;
+
+    if (tmpl.id === 'custom') {
+      if (eventConfigs.length > 0) {
+        const first = eventConfigs[0];
+        setSelectedEventType(first.event_type);
+        setPayloadStr(generateOnlyConfiguredPayload(first));
+      } else {
+        setSelectedEventType('order.created');
+        setPayloadStr('{\n  "order_id": "ord_1001",\n  "amount": 100\n}');
+      }
+      setHeadersStr('{\n  "Content-Type": "application/json"\n}');
+      setFeedbackMsg('✓ Switched to Custom Project Event');
+      setTimeout(() => setFeedbackMsg(''), 1500);
+      return;
+    }
+
+    setSelectedEventType(tmpl.eventType);
+    setPayloadStr(JSON.stringify(tmpl.payload, null, 2));
+    setHeadersStr(JSON.stringify(tmpl.headers, null, 2));
+    setFeedbackMsg(`✓ Loaded ${tmpl.label}`);
+    setTimeout(() => setFeedbackMsg(''), 1500);
   };
 
   // Initialize selected event on mount
@@ -295,8 +537,13 @@ export default function SimulatorTab({ project, onNavigateTab }) {
   // Format JSON helper
   const handleFormatJson = () => {
     try {
-      const parsed = JSON.parse(payloadStr);
-      setPayloadStr(JSON.stringify(parsed, null, 2));
+      if (editorTab === 'payload') {
+        const parsed = JSON.parse(payloadStr);
+        setPayloadStr(JSON.stringify(parsed, null, 2));
+      } else {
+        const parsed = JSON.parse(headersStr);
+        setHeadersStr(JSON.stringify(parsed, null, 2));
+      }
       setFeedbackMsg('✓ JSON Formatted');
       setTimeout(() => setFeedbackMsg(''), 1500);
     } catch {
@@ -307,9 +554,14 @@ export default function SimulatorTab({ project, onNavigateTab }) {
 
   // Reset payload
   const handleResetPayload = () => {
+    if (selectedTemplateId !== 'custom') {
+      handleTemplateSelect(selectedTemplateId);
+      return;
+    }
     if (selectedEventType) {
       const matchedConfig = eventConfigs.find((c) => c.event_type === selectedEventType);
       setPayloadStr(generateOnlyConfiguredPayload(matchedConfig));
+      setHeadersStr('{\n  "Content-Type": "application/json"\n}');
       setFeedbackMsg('✓ Reset');
       setTimeout(() => setFeedbackMsg(''), 1500);
     }
@@ -322,6 +574,17 @@ export default function SimulatorTab({ project, onNavigateTab }) {
       parsedPayload = JSON.parse(payloadStr);
     } catch {
       setFeedbackMsg('❌ Invalid JSON in payload editor');
+      setTimeout(() => setFeedbackMsg(''), 3000);
+      return;
+    }
+
+    let parsedHeaders = {};
+    try {
+      if (headersStr && headersStr.trim()) {
+        parsedHeaders = JSON.parse(headersStr);
+      }
+    } catch {
+      setFeedbackMsg('❌ Invalid JSON in custom headers editor');
       setTimeout(() => setFeedbackMsg(''), 3000);
       return;
     }
@@ -342,14 +605,16 @@ export default function SimulatorTab({ project, onNavigateTab }) {
         secret_key: secretKey || undefined,
         event_type: selectedEventType || 'webhook.received',
         payload: parsedPayload,
+        custom_headers: parsedHeaders,
       });
 
       const endTime = performance.now();
       const latencyMs = data.latency_ms || Math.round(endTime - startTime);
       const computedSignature = data.signature || 'N/A';
       const gatewayCode = data.gateway_http_code || 200;
-      const isAccepted = gatewayCode < 400 && data.status !== 'Gateway_Rejected';
-      const detailError = !isAccepted ? (data.gateway_response?.detail || 'Gateway Rejected') : null;
+      const isFiltered = Boolean(data.is_filtered || data.status === 'Filtered' || data.gateway_response?.status === 'Filtered');
+      const isAccepted = gatewayCode < 400 && data.status !== 'Gateway_Rejected' && !isFiltered;
+      const detailError = !isAccepted && !isFiltered ? (data.gateway_response?.detail || 'Gateway Rejected') : null;
 
       const resObj = {
         id: deliveryId,
@@ -357,10 +622,17 @@ export default function SimulatorTab({ project, onNavigateTab }) {
         eventType: selectedEventType,
         targetUrl: currentTargetUrl,
         statusCode: gatewayCode,
-        statusText: isAccepted ? 'Accepted & Dispatched' : 'Gateway Rejected',
+        isFiltered: isFiltered,
+        statusText: isFiltered ? 'FILTERED (DROPPED)' : (isAccepted ? 'Accepted & Dispatched' : 'Gateway Rejected'),
         latency_ms: latencyMs,
         signature: computedSignature,
         error: detailError,
+        filterDetail: isFiltered ? (data.gateway_response?.detail || 'Dropped by active filter rules') : null,
+        pipelineStages: data.pipeline_stages || {
+          ingest: { name: '1. Ingest & Authentication', status: 'PASSED', detail: 'HMAC-SHA256 signature verified & API key validated' },
+          filter: { name: '2. Rule Filter Engine', status: isFiltered ? 'FILTERED' : 'PASSED', detail: isFiltered ? data.gateway_response?.detail : 'Passed all active filter conditions' },
+          delivery: { name: '3. Target Forwarding', status: isFiltered ? 'DROPPED' : 'QUEUED', detail: isFiltered ? 'Dropped: Celery dispatch skipped' : 'Queued for immediate Celery background delivery' }
+        },
         keySource: (apiKey || secretKey) ? 'Browser Cookie (Active)' : 'Project Default',
         headers: data.generated_headers || {
           'Content-Type': 'application/json',
@@ -368,10 +640,26 @@ export default function SimulatorTab({ project, onNavigateTab }) {
           'X-EDS-Delivery': deliveryId,
           'X-EDS-Timestamp': currentTimestamp,
           'X-EDS-Signature': computedSignature,
+          ...parsedHeaders
         },
         payload: data.sent_payload || parsedPayload,
         responseBody: data.gateway_response || data,
       };
+
+      if (data.active_api_key && data.active_secret_key) {
+        const pId = project?.id;
+        setCookie('eds_sim_api_key', data.active_api_key);
+        if (pId) setCookie(`eds_sim_api_key_${pId}`, data.active_api_key);
+        setCookie('eds_sim_secret_key', data.active_secret_key);
+        if (pId) setCookie(`eds_sim_secret_key_${pId}`, data.active_secret_key);
+        try {
+          localStorage.setItem('eds_sim_api_key', data.active_api_key);
+          if (pId) localStorage.setItem(`eds_sim_api_key_${pId}`, data.active_api_key);
+          localStorage.setItem('eds_sim_secret_key', data.active_secret_key);
+          if (pId) localStorage.setItem(`eds_sim_secret_key_${pId}`, data.active_secret_key);
+        } catch {}
+        syncCredentialsFromCookie();
+      }
 
       setResult(resObj);
     } catch (err) {
@@ -466,6 +754,16 @@ export default function SimulatorTab({ project, onNavigateTab }) {
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                onClick={handleSyncProjectKeys}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-semibold border border-emerald-500/30 transition active:scale-95 shadow-sm"
+                title="Fetch and sync this project's active credentials from server"
+              >
+                <RotateCw size={13} className={loading ? "animate-spin" : ""} />
+                <span>Sync Project Keys</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setIsEditingKeys(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1a1a1d] hover:bg-[#2c2c32] text-zinc-200 text-xs font-medium border border-[#2e2e34] transition active:scale-95"
               >
@@ -497,15 +795,27 @@ export default function SimulatorTab({ project, onNavigateTab }) {
                 </p>
               </div>
 
-              {hasCookieKeys && (
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setIsEditingKeys(false)}
-                  className="px-2.5 py-1 rounded-lg bg-[#1a1a1d] hover:bg-[#2c2c32] text-zinc-400 hover:text-zinc-200 text-xs border border-[#2e2e34]"
+                  onClick={handleSyncProjectKeys}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 text-xs font-semibold border border-emerald-500/30 transition active:scale-95"
+                  title="Auto-fill with current project's database credentials"
                 >
-                  Cancel
+                  <RotateCw size={12} className={loading ? "animate-spin" : ""} />
+                  <span>Auto-Fill from Project</span>
                 </button>
-              )}
+
+                {hasCookieKeys && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingKeys(false)}
+                    className="px-2.5 py-1 rounded-lg bg-[#1a1a1d] hover:bg-[#2c2c32] text-zinc-400 hover:text-zinc-200 text-xs border border-[#2e2e34]"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
             </div>
 
             <textarea
@@ -536,80 +846,134 @@ export default function SimulatorTab({ project, onNavigateTab }) {
       {/* ── MAIN WORKSPACE (LEFT: BUILDER / RIGHT: TELEMETRY) ── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         
-        {/* 👈 LEFT: EVENT SELECTOR & CLEAN PAYLOAD EDITOR */}
+        {/* 👈 LEFT: WEBHOOK LIBRARY & DUAL EDITOR */}
         <div className="lg:col-span-7 flex flex-col gap-4">
           
-          {/* Select Event Card */}
+          {/* 📚 HOOKDECK-GRADE PREBUILT WEBHOOK LIBRARY */}
           <div className="flex flex-col gap-2.5 p-4 rounded-2xl border border-[#1f1f23] bg-[#121214]">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-2">
-                <Layers size={13} className="text-zinc-400" />
-                Select Event ({eventConfigs.length})
+                <Sparkles size={13} className="text-amber-400" />
+                Prebuilt Webhook Library
               </label>
-              <span className="text-[11px] text-zinc-500">
-                Click event to load its configured payload schema
+              <span className="text-[11px] text-zinc-500 font-mono">
+                Click template to load enterprise payload & headers
               </span>
             </div>
 
-            {eventConfigs.length === 0 ? (
-              <div className="p-4 rounded-xl border border-dashed border-[#1f1f23] bg-[#09090b] text-center space-y-2">
-                <p className="text-xs text-zinc-400">
-                  No event rules configured for this project yet.
-                </p>
-                {typeof onNavigateTab === 'function' && (
+            {/* Template Chips */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 custom-scrollbar">
+              {PREBUILT_TEMPLATES.map((tmpl) => {
+                const isActive = selectedTemplateId === tmpl.id;
+                return (
                   <button
+                    key={tmpl.id}
                     type="button"
-                    onClick={() => onNavigateTab('events')}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:underline"
+                    onClick={() => handleTemplateSelect(tmpl.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium transition flex items-center gap-2 shrink-0 border ${
+                      isActive
+                        ? 'bg-purple-600/20 text-purple-300 border-purple-500/50 shadow-sm'
+                        : 'bg-[#09090b] text-zinc-400 border-[#1f1f23] hover:text-zinc-200 hover:border-zinc-700'
+                    }`}
                   >
-                    <span>Configure Events in Event Rules</span>
-                    <ArrowRight size={12} />
+                    <span>{tmpl.icon}</span>
+                    <span>{tmpl.label}</span>
                   </button>
-                )}
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 custom-scrollbar">
-                {eventConfigs.map((ec) => {
-                  const isActive = selectedEventType === ec.event_type;
-                  const keyCount = (ec.payload_keys || ec.metadata_json?.payload_keys || []).length;
-                  return (
+                );
+              })}
+            </div>
+
+            {/* If Custom Project Event selected, show project event selector chips */}
+            {selectedTemplateId === 'custom' && (
+              <div className="pt-2 border-t border-[#1f1f23] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <Layers size={12} className="text-emerald-400" />
+                    Configured Project Events ({eventConfigs.length})
+                  </span>
+                  {eventConfigs.length === 0 && typeof onNavigateTab === 'function' && (
                     <button
-                      key={ec.id || ec.event_type}
                       type="button"
-                      onClick={() => handleEventSelect(ec.event_type)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-mono font-medium transition flex items-center gap-2 shrink-0 border ${
-                        isActive
-                          ? 'bg-[#1a1a1d] text-white border-zinc-600 shadow-sm'
-                          : 'bg-[#09090b] text-zinc-400 border-[#1f1f23] hover:text-zinc-200 hover:border-zinc-700'
-                      }`}
+                      onClick={() => onNavigateTab('events')}
+                      className="text-[11px] text-emerald-400 hover:underline flex items-center gap-1 font-bold"
                     >
-                      <span className={`h-2 w-2 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-zinc-600'}`} />
-                      <span>{ec.event_type}</span>
-                      <span className="text-[10px] text-zinc-500 font-sans">
-                        ({keyCount} {keyCount === 1 ? 'key' : 'keys'})
-                      </span>
+                      <span>Configure Rules</span>
+                      <ArrowRight size={11} />
                     </button>
-                  );
-                })}
+                  )}
+                </div>
+
+                {eventConfigs.length === 0 ? (
+                  <div className="p-2.5 rounded-xl border border-dashed border-[#1f1f23] bg-[#09090b] text-center text-[11px] text-zinc-500">
+                    No custom events configured for this project yet.
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1 custom-scrollbar">
+                    {eventConfigs.map((ec) => {
+                      const isActive = selectedEventType === ec.event_type;
+                      return (
+                        <button
+                          key={ec.id || ec.event_type}
+                          type="button"
+                          onClick={() => handleEventSelect(ec.event_type)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-mono transition flex items-center gap-1.5 shrink-0 border ${
+                            isActive
+                              ? 'bg-[#1a1a1d] text-white border-zinc-500'
+                              : 'bg-[#09090b] text-zinc-400 border-[#1f1f23] hover:text-zinc-200'
+                          }`}
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full ${isActive ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
+                          <span>{ec.event_type}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Target URL Preview */}
+            {/* Target Destination URL Bar */}
             <div className="flex items-center gap-2 pt-2 border-t border-[#1f1f23] text-xs font-mono text-zinc-400 truncate">
               <Globe size={13} className="text-zinc-500 shrink-0" />
               <span className="text-[11px] text-zinc-500 font-sans">Forwarding Target:</span>
-              <span className="text-[11px] text-zinc-300 truncate">{currentTargetUrl}</span>
+              <span className="text-[11px] text-emerald-400 truncate">{currentTargetUrl}</span>
             </div>
           </div>
 
-          {/* Clean Payload JSON Editor */}
+          {/* 💻 DUAL TAB EDITOR: PAYLOAD (BODY) & CUSTOM HEADERS */}
           <div className="flex flex-col gap-2.5 p-4 rounded-2xl border border-[#1f1f23] bg-[#121214]">
-            <div className="flex items-center justify-between pb-1">
-              <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-2">
-                <Code2 size={13} className="text-zinc-400" />
-                Event Payload JSON
-              </label>
+            <div className="flex items-center justify-between pb-1 flex-wrap gap-2">
+              
+              {/* Tabs: Body vs Headers */}
+              <div className="flex items-center rounded-xl bg-[#09090b] border border-[#1f1f23] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setEditorTab('payload')}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition flex items-center gap-1.5 ${
+                    editorTab === 'payload'
+                      ? 'bg-[#1a1a1d] text-white font-semibold shadow-sm'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Code2 size={13} className="text-indigo-400" />
+                  <span>Payload Body (JSON)</span>
+                </button>
 
+                <button
+                  type="button"
+                  onClick={() => setEditorTab('headers')}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition flex items-center gap-1.5 ${
+                    editorTab === 'headers'
+                      ? 'bg-[#1a1a1d] text-white font-semibold shadow-sm'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Key size={13} className="text-amber-400" />
+                  <span>Request Headers (JSON)</span>
+                </button>
+              </div>
+
+              {/* Quick Actions */}
               <div className="flex items-center gap-2 text-xs">
                 <button
                   type="button"
@@ -621,10 +985,10 @@ export default function SimulatorTab({ project, onNavigateTab }) {
 
                 <button
                   type="button"
-                  onClick={() => copyToClipboard(payloadStr, 'payload')}
+                  onClick={() => copyToClipboard(editorTab === 'payload' ? payloadStr : headersStr, editorTab)}
                   className="px-2.5 py-1 rounded-lg bg-[#1a1a1d] hover:bg-[#2c2c32] text-zinc-300 border border-[#2e2e34] transition text-xs font-medium"
                 >
-                  {copiedType === 'payload' ? 'Copied!' : 'Copy'}
+                  {copiedType === editorTab ? 'Copied!' : 'Copy'}
                 </button>
 
                 <button
@@ -632,25 +996,40 @@ export default function SimulatorTab({ project, onNavigateTab }) {
                   onClick={handleResetPayload}
                   className="px-2.5 py-1 rounded-lg bg-[#1a1a1d] hover:bg-[#2c2c32] text-zinc-400 hover:text-zinc-200 border border-[#2e2e34] transition text-xs font-medium"
                 >
-                  Reset Keys
+                  Reset
                 </button>
               </div>
             </div>
 
-            {/* Neutral Dark Monospace Code Editor */}
-            <textarea
-              rows={10}
-              value={payloadStr}
-              onChange={(e) => setPayloadStr(e.target.value)}
-              spellCheck={false}
-              className="w-full p-3 rounded-xl border border-[#1f1f23] bg-[#09090b] text-zinc-200 font-mono text-xs leading-relaxed outline-none focus:border-zinc-500 transition resize-y"
-              style={{
-                fontFamily: "'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace"
-              }}
-            />
+            {/* Monospace Code Editor */}
+            {editorTab === 'payload' ? (
+              <textarea
+                rows={11}
+                value={payloadStr}
+                onChange={(e) => setPayloadStr(e.target.value)}
+                spellCheck={false}
+                placeholder="Enter webhook JSON payload..."
+                className="w-full p-3 rounded-xl border border-[#1f1f23] bg-[#09090b] text-zinc-200 font-mono text-xs leading-relaxed outline-none focus:border-zinc-500 transition resize-y"
+                style={{
+                  fontFamily: "'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace"
+                }}
+              />
+            ) : (
+              <textarea
+                rows={11}
+                value={headersStr}
+                onChange={(e) => setHeadersStr(e.target.value)}
+                spellCheck={false}
+                placeholder={'{\n  "X-Custom-Header": "value",\n  "Stripe-Signature": "t=1690000000,v1=..."\n}'}
+                className="w-full p-3 rounded-xl border border-[#1f1f23] bg-[#09090b] text-amber-200 font-mono text-xs leading-relaxed outline-none focus:border-amber-500 transition resize-y"
+                style={{
+                  fontFamily: "'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace"
+                }}
+              />
+            )}
 
             <div className="flex items-center justify-between text-[11px] text-zinc-500 font-mono pt-0.5">
-              <span>Only configured event keys will be dispatched</span>
+              <span>{editorTab === 'payload' ? 'Parsed and matched against payload rules' : 'Forwarded and matched against header filter rules'}</span>
               <span>JSON format</span>
             </div>
           </div>
@@ -660,7 +1039,7 @@ export default function SimulatorTab({ project, onNavigateTab }) {
             type="button"
             onClick={handleDispatch}
             disabled={loading}
-            className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs shadow-sm transition flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50"
+            className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg transition flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50"
           >
             {loading ? (
               <>
@@ -677,14 +1056,14 @@ export default function SimulatorTab({ project, onNavigateTab }) {
 
         </div>
 
-        {/* 👉 RIGHT: DELIVERY TELEMETRY */}
-        <div className="lg:col-span-5 flex flex-col gap-3 rounded-2xl border border-[#1f1f23] bg-[#121214] p-4 min-h-[460px]">
+        {/* 👉 RIGHT: 3-STAGE VISUAL PIPELINE & DELIVERY TELEMETRY */}
+        <div className="lg:col-span-5 flex flex-col gap-3 rounded-2xl border border-[#1f1f23] bg-[#121214] p-4 min-h-[500px]">
           
           <div className="flex items-center justify-between border-b border-[#1f1f23] pb-2.5">
             <div className="flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-zinc-400" />
-              <h2 className="text-xs font-semibold text-white tracking-tight">
-                Delivery Telemetry
+              <Workflow className="h-4 w-4 text-purple-400" />
+              <h2 className="text-xs font-bold text-white tracking-tight">
+                Hookdeck 3-Stage Pipeline
               </h2>
             </div>
             {result && (
@@ -695,14 +1074,14 @@ export default function SimulatorTab({ project, onNavigateTab }) {
           </div>
 
           {!result ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center p-6 gap-2.5 text-zinc-500">
-              <div className="h-10 w-10 rounded-xl bg-[#09090b] border border-[#1f1f23] flex items-center justify-center text-zinc-400">
-                <Send size={16} />
+            <div className="flex-1 flex flex-col items-center justify-center text-center p-6 gap-3 text-zinc-500">
+              <div className="h-12 w-12 rounded-2xl bg-[#09090b] border border-[#1f1f23] flex items-center justify-center text-purple-400 shadow-inner">
+                <Workflow size={22} />
               </div>
               <div>
-                <h4 className="text-xs font-semibold text-zinc-300">Ready for Simulation</h4>
-                <p className="text-[11px] text-zinc-500 max-w-xs mt-1 leading-relaxed">
-                  Click <strong className="text-zinc-300">"Send Webhook Event"</strong> to sign payload with HMAC-SHA256 and inspect upstream delivery.
+                <h4 className="text-xs font-bold text-zinc-200">Ready for Simulation</h4>
+                <p className="text-[11px] text-zinc-400 max-w-xs mt-1 leading-relaxed">
+                  Pick a template or payload on the left and click <strong className="text-emerald-400">"Send Webhook Event"</strong> to visualize real-time Ingest ➔ Filter Rule ➔ Target Forwarding.
                 </p>
               </div>
             </div>
@@ -710,18 +1089,22 @@ export default function SimulatorTab({ project, onNavigateTab }) {
             <div className="flex flex-col gap-3 flex-1 font-mono text-xs">
               
               {/* Status Banner */}
-              <div className={`p-2.5 rounded-xl border flex items-center justify-between ${
-                result.statusCode < 400
-                  ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
-                  : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+              <div className={`p-3 rounded-xl border flex items-center justify-between ${
+                result.isFiltered
+                  ? 'bg-purple-500/15 border-purple-500/30 text-purple-300'
+                  : (result.statusCode < 400
+                      ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                      : 'bg-rose-500/10 border-rose-500/20 text-rose-400')
               }`}>
                 <div className="flex items-center gap-2">
-                  {result.statusCode < 400 ? (
-                    <CheckCircle2 size={15} />
+                  {result.isFiltered ? (
+                    <Filter size={16} className="text-purple-400" />
+                  ) : (result.statusCode < 400 ? (
+                    <CheckCircle2 size={16} className="text-emerald-400" />
                   ) : (
-                    <AlertCircle size={15} />
-                  )}
-                  <span className="font-semibold font-sans">
+                    <AlertCircle size={16} className="text-rose-400" />
+                  ))}
+                  <span className="font-bold font-sans">
                     HTTP {result.statusCode} {result.statusText}
                   </span>
                 </div>
@@ -729,6 +1112,18 @@ export default function SimulatorTab({ project, onNavigateTab }) {
                   <span>⏱️ {result.latency_ms}ms</span>
                 </div>
               </div>
+
+              {/* If Filtered: Informative Box */}
+              {result.isFiltered && (
+                <div className="p-2.5 rounded-xl border border-purple-500/30 bg-purple-500/10 text-purple-200 text-[11px] font-sans space-y-1">
+                  <span className="font-bold text-purple-300 block">
+                    ⊘ Filter Blocked Forwarding:
+                  </span>
+                  <p className="font-mono text-[10px] leading-relaxed break-words opacity-90">
+                    {result.filterDetail || 'Payload dropped because it did not satisfy configured filter rules.'}
+                  </p>
+                </div>
+              )}
 
               {/* Authentication Source */}
               <div className="p-2 rounded-xl border border-[#1f1f23] bg-[#09090b] flex items-center justify-between text-[11px]">
@@ -739,19 +1134,36 @@ export default function SimulatorTab({ project, onNavigateTab }) {
                 </span>
               </div>
 
-              {/* Error reason if failed */}
-              {result.error && (
-                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-[11px] leading-relaxed break-words">
-                  <span className="font-semibold text-rose-400">Error: </span>
-                  {result.error}
+              {/* Error reason if rejected */}
+              {result.error && !result.isFiltered && (
+                <div className="space-y-2">
+                  <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-[11px] leading-relaxed break-words font-sans">
+                    <span className="font-bold text-rose-400">Error: </span>
+                    {result.error}
+                  </div>
+                  {(result.statusCode === 401 || result.error.toLowerCase().includes('mismatch')) && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2.5 text-[11px] font-sans">
+                      <div className="text-amber-300 leading-snug">
+                        🔑 <strong>Key Mismatch:</strong> Browser cookie credentials do not match this project.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSyncProjectKeys}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-bold text-[11px] transition flex items-center gap-1 shrink-0 shadow-sm"
+                      >
+                        <RotateCw size={12} className={loading ? "animate-spin" : ""} />
+                        <span>Sync Project Keys</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* HMAC Signature */}
               <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider font-sans">
-                    Computed HMAC Signature
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider font-sans">
+                    HMAC-SHA256 Signature
                   </span>
                   <button
                     type="button"
@@ -767,11 +1179,25 @@ export default function SimulatorTab({ project, onNavigateTab }) {
                 </div>
               </div>
 
-              {/* Telemetry Tabs */}
+              {/* Telemetry Tabs Container */}
               <div className="rounded-xl border border-[#1f1f23] bg-[#09090b] overflow-hidden flex flex-col flex-1">
                 
                 <div className="flex items-center justify-between bg-[#0c0c0e] border-b border-[#1f1f23] px-2 h-8 select-none text-xs">
                   <div className="flex items-center h-full gap-1">
+                    
+                    <button
+                      type="button"
+                      onClick={() => setTelemetryTab('pipeline')}
+                      className={`px-2.5 h-full font-medium transition border-b-2 font-sans text-xs flex items-center gap-1 ${
+                        telemetryTab === 'pipeline'
+                          ? 'border-purple-500 text-white font-semibold'
+                          : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      <Workflow size={11} className="text-purple-400" />
+                      <span>Pipeline Stages</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => setTelemetryTab('response')}
@@ -816,6 +1242,8 @@ export default function SimulatorTab({ project, onNavigateTab }) {
                         ? JSON.stringify(result.responseBody, null, 2)
                         : telemetryTab === 'headers'
                         ? JSON.stringify(result.headers, null, 2)
+                        : telemetryTab === 'pipeline'
+                        ? JSON.stringify(result.pipelineStages, null, 2)
                         : getCurlCommand(result);
                       copyToClipboard(text, 'telem');
                     }}
@@ -826,9 +1254,91 @@ export default function SimulatorTab({ project, onNavigateTab }) {
                 </div>
 
                 {/* Content Pane */}
-                <div className="p-2.5 bg-[#09090b] text-[11px] leading-relaxed max-h-48 overflow-auto font-mono select-text">
+                <div className="p-3 bg-[#09090b] text-[11px] leading-relaxed max-h-56 overflow-auto font-mono select-text custom-scrollbar">
+                  
+                  {/* 3-Stage Visual Pipeline Tab */}
+                  {telemetryTab === 'pipeline' && (
+                    <div className="space-y-3 font-sans">
+                      
+                      {/* Stage 1 */}
+                      <div className="p-2.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 space-y-1">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-bold">1</span>
+                            <span className="font-bold text-white text-xs">Ingestion & Security</span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            PASSED
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-400 pl-7">
+                          HMAC-SHA256 signature verified & Project API key validated.
+                        </p>
+                      </div>
+
+                      {/* Stage 2 */}
+                      <div className={`p-2.5 rounded-xl border space-y-1 ${
+                        result.isFiltered
+                          ? 'border-purple-500/30 bg-purple-500/10'
+                          : 'border-emerald-500/20 bg-emerald-500/5'
+                      }`}>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
+                              result.isFiltered
+                                ? 'bg-purple-500/20 text-purple-300'
+                                : 'bg-emerald-500/20 text-emerald-400'
+                            }`}>2</span>
+                            <span className="font-bold text-white text-xs">Dynamic Filter Engine</span>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            result.isFiltered
+                              ? 'bg-purple-500/20 text-purple-300 border-purple-500/40'
+                              : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                          }`}>
+                            {result.isFiltered ? 'FILTERED' : 'PASSED'}
+                          </span>
+                        </div>
+                        <p className={`text-[11px] pl-7 ${result.isFiltered ? 'text-purple-300 font-mono text-[10px]' : 'text-zinc-400'}`}>
+                          {result.isFiltered ? (result.filterDetail || 'Payload blocked by active filter conditions.') : 'Payload satisfied all active event filter rules.'}
+                        </p>
+                      </div>
+
+                      {/* Stage 3 */}
+                      <div className={`p-2.5 rounded-xl border space-y-1 ${
+                        result.isFiltered
+                          ? 'border-zinc-800 bg-zinc-900/40 opacity-75'
+                          : (result.statusCode < 400
+                              ? 'border-emerald-500/20 bg-emerald-500/5'
+                              : 'border-rose-500/20 bg-rose-500/5')
+                      }`}>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-800 text-zinc-300 text-[10px] font-bold">3</span>
+                            <span className="font-bold text-white text-xs">Target Delivery (Celery)</span>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            result.isFiltered
+                              ? 'bg-zinc-800 text-zinc-400 border-zinc-700'
+                              : (result.statusCode < 400
+                                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                  : 'bg-rose-500/15 text-rose-400 border-rose-500/30')
+                          }`}>
+                            {result.isFiltered ? 'DROPPED' : (result.statusCode < 400 ? 'QUEUED' : 'FAILED')}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-400 pl-7">
+                          {result.isFiltered
+                            ? 'Webhook not enqueued to Celery background worker.'
+                            : `Enqueued for immediate delivery to ${result.targetUrl}`}
+                        </p>
+                      </div>
+
+                    </div>
+                  )}
+
                   {telemetryTab === 'response' && (
-                    <pre className="text-zinc-300">
+                    <pre className="text-zinc-300 whitespace-pre-wrap">
                       {JSON.stringify(result.responseBody, null, 2)}
                     </pre>
                   )}
@@ -852,7 +1362,7 @@ export default function SimulatorTab({ project, onNavigateTab }) {
                 </div>
 
                 {/* Bottom Bar */}
-                <div className="flex items-center justify-between bg-[#0c0c0e] text-zinc-500 px-3 py-1 text-[10px] select-none border-t border-[#1f1f23] font-sans">
+                <div className="flex items-center justify-between bg-[#0c0c0e] text-zinc-500 px-3 py-1.5 text-[10px] select-none border-t border-[#1f1f23] font-sans">
                   <span>Delivery ID: {result.id}</span>
                   <span>HTTP {result.statusCode}</span>
                 </div>

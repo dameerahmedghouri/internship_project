@@ -227,7 +227,7 @@ export default function LoginPage() {
             <div className="w-full max-w-sm mx-auto">
               
               {/* Header Branding */}
-              <div className="flex items-center gap-3.5 mb-8">
+              <div className="flex items-center gap-3.5 mb-7">
                 <div className="flex items-center justify-center p-1.5 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-inner">
                   <BrandLogo size={42} />
                 </div>
@@ -237,31 +237,7 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              {/* 🌟 GOOGLE SIGN-IN BUTTON */}
-              <button
-                type="button"
-                onClick={handleGoogleClick}
-                disabled={googleLoading || loading}
-                className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-zinc-700/80 bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 text-xs font-bold shadow-sm transition active:scale-[0.99] cursor-pointer disabled:opacity-50"
-              >
-                {googleLoading ? (
-                  <Loader2 size={16} className="animate-spin text-emerald-400" />
-                ) : (
-                  <GoogleIcon />
-                )}
-                <span>Continue with Google / Gmail</span>
-              </button>
-
-              {/* Divider */}
-              <div className="flex items-center my-6">
-                <div className="flex-1 border-t border-zinc-800" />
-                <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                  Or continue with email
-                </span>
-                <div className="flex-1 border-t border-zinc-800" />
-              </div>
-
-              {/* Email/Password Form */}
+              {/* Email/Password Form (Top) */}
               <form className="space-y-3.5" onSubmit={handleSubmit}>
                 <div className="relative">
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5" htmlFor="username">
@@ -271,7 +247,7 @@ export default function LoginPage() {
                     id="username"
                     type="text"
                     required
-                    placeholder="name@company.com"
+                    placeholder="dameerahmedghouri05@gmail.com"
                     className="h-11 w-full rounded-xl border border-zinc-800 bg-[#121214] px-3.5 text-xs text-zinc-100 outline-none transition focus:border-emerald-500"
                     value={form.username}
                     onChange={updateField('username')}
@@ -303,7 +279,7 @@ export default function LoginPage() {
                 )}
 
                 <button
-                  className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#10b981] hover:bg-[#059669] text-zinc-950 font-bold text-xs tracking-wide shadow-md transition active:scale-[0.98] disabled:opacity-50 mt-2"
+                  className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#10b981] hover:bg-[#059669] text-zinc-950 font-bold text-xs tracking-wide shadow-md transition active:scale-[0.98] disabled:opacity-50 mt-2 cursor-pointer"
                   type="submit"
                   disabled={loading || googleLoading}
                 >
@@ -320,6 +296,30 @@ export default function LoginPage() {
                   )}
                 </button>
               </form>
+
+              {/* Divider (Below Email/Password Form) */}
+              <div className="flex items-center my-6">
+                <div className="flex-1 border-t border-zinc-800" />
+                <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  Or continue with
+                </span>
+                <div className="flex-1 border-t border-zinc-800" />
+              </div>
+
+              {/* 🌟 GOOGLE SIGN-IN BUTTON (Placed underneath email/password form) */}
+              <button
+                type="button"
+                onClick={handleGoogleClick}
+                disabled={googleLoading || loading}
+                className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-zinc-700/80 bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 text-xs font-bold shadow-sm transition active:scale-[0.99] cursor-pointer disabled:opacity-50 hover:border-zinc-600"
+              >
+                {googleLoading ? (
+                  <Loader2 size={16} className="animate-spin text-emerald-400" />
+                ) : (
+                  <GoogleIcon />
+                )}
+                <span>Continue with Google</span>
+              </button>
 
               {/* Bottom Register Redirect */}
               <div className="mt-7 text-center text-xs font-medium text-zinc-400">
