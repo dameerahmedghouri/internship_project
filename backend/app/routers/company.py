@@ -25,8 +25,13 @@ async def update_company_profile(
         new_name = payload.get("companyName") or payload.get("name")
         if new_name and new_name.strip():
             current_company.name = new_name.strip()
-            await db.commit()
-            await db.refresh(current_company)
+
+        new_image = payload.get("profile_image") or payload.get("profileImage")
+        if new_image is not None:
+            current_company.profile_image = new_image.strip() if isinstance(new_image, str) and new_image.strip() else None
+
+        await db.commit()
+        await db.refresh(current_company)
         
         return {
             "status": "success",
@@ -35,6 +40,7 @@ async def update_company_profile(
                 "id": current_company.id,
                 "name": current_company.name,
                 "email": current_company.email,
+                "profile_image": current_company.profile_image,
             }
         }
     except Exception as e:

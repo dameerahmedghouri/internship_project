@@ -46,6 +46,7 @@ export function AuthProvider({ children }) {
   const companyId     = useAuthStore(s => s.companyId);
   const companyName   = useAuthStore(s => s.companyName);
   const email         = useAuthStore(s => s.email);
+  const profileImage  = useAuthStore(s => s.profileImage);
   const isAuth        = useAuthStore(s => s.isAuthenticated);
   const isLoading     = useAuthStore(s => s.isLoading);
 
@@ -91,6 +92,7 @@ export function AuthProvider({ children }) {
       companyId: String(data.company_id ?? ''),
       companyName: data.company_name ?? '',
       email: data.email ?? '',
+      profileImage: data.profile_image ?? null,
     });
 
     localStorage.setItem(
@@ -100,11 +102,59 @@ export function AuthProvider({ children }) {
         email: data.email,
         company_name: data.company_name,
         company_id: data.company_id,
+        profile_image: data.profile_image ?? null,
       })
     );
 
     window.dispatchEvent(new Event('auth:changed'));
     return data;
+  };
+
+  const googleAuth = async (credentialOrPayload) => {
+    let payload = {};
+    if (typeof credentialOrPayload === 'string') {
+      payload = { credential: credentialOrPayload };
+    } else {
+      payload = credentialOrPayload;
+    }
+    const response = await apiClient.post('/auth/google', payload);
+    const data = response.data;
+
+    useAuthStore.getState().setAuth({
+      accessToken: data.access_token,
+      companyId: String(data.company_id ?? ''),
+      companyName: data.company_name ?? '',
+      email: data.email ?? '',
+      profileImage: data.profile_image ?? null,
+    });
+
+    localStorage.setItem(
+      'user',
+      JSON.stringify({
+        access_token: data.access_token,
+        email: data.email,
+        company_name: data.company_name,
+        company_id: data.company_id,
+        profile_image: data.profile_image ?? null,
+      })
+    );
+
+    window.dispatchEvent(new Event('auth:changed'));
+    return data;
+  };
+
+  const updateProfileImage = async (newUrl) => {
+    const response = await apiClient.put('/company/profile', { profile_image: newUrl });
+    useAuthStore.getState().setProfileImage(newUrl);
+
+    try {
+      const stored = JSON.parse(localStorage.getItem('user') || '{}');
+      stored.profile_image = newUrl;
+      localStorage.setItem('user', JSON.stringify(stored));
+    } catch {}
+
+    window.dispatchEvent(new Event('auth:changed'));
+    return response.data;
   };
 
   const register = async (name, emailVal, password) => {
@@ -129,14 +179,13 @@ export function AuthProvider({ children }) {
       email,
       company_name: companyName,
       company_id: companyId,
+      profile_image: profileImage,
     };
-  }, [isAuth, accessToken, email, companyName, companyId]);
+  }, [isAuth, accessToken, email, companyName, companyId, profileImage]);
 
   // ── Context value — stable: login/logout/register are defined once in scope ─
   const value = useMemo(
-    () => ({ user, loading: isLoading, login, logout, register }),
-    // login/logout/register are module-scope stable; only user and isLoading change
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    () => ({ user, loading: isLoading, login, logout, register, googleAuth, updateProfileImage }),
     [user, isLoading]
   );
 

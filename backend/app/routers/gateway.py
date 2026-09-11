@@ -289,6 +289,23 @@ async def incoming_webhook_receiver(
                     detail=err_detail
                 )
 
+            # Evaluate Dynamic Filter Rules (Hookdeck Feature)
+            filter_rules = cached_event.get("filters") or metadata_urls.get("filters")
+            if filter_rules:
+                from app.utils.filter_engine import evaluate_filters
+                passed, filter_reason = evaluate_filters(filter_rules, payload_json, request_headers)
+                if not passed:
+                    filter_detail = f"Event ignored by filter: {filter_reason}"
+                    log_payload["status"] = "FILTERED"
+                    log_payload["response_code"] = 200
+                    log_payload["error_message"] = filter_detail
+                    await _queue_gateway_log(log_payload, redis_conn=redis_conn)
+                    background_tasks.add_task(metrics_service.increment_gateway_throughput, company_id, project_id)
+                    return sanitize_response_payload({
+                        "status": "Filtered",
+                        "detail": f"Valid signature. Webhook received but dropped by filter rules: {filter_reason}"
+                    })
+
         await _queue_gateway_log(log_payload, redis_conn=redis_conn)
         background_tasks.add_task(metrics_service.increment_gateway_throughput, company_id, project_id)
 

@@ -17,7 +17,8 @@ import {
   Edit3,
   ArrowRight,
   Send,
-  FileJson
+  FileJson,
+  Filter
 } from 'lucide-react';
 import apiClient from '@/api/client';
 import { API_ENDPOINTS } from '@/utils/constants';
@@ -50,6 +51,8 @@ export default function EventConfigTab({ project, onRefresh }) {
       { key: 'amount', type: 'number' },
       { key: 'currency', type: 'string' }
     ],
+    filters: [],
+    filter_strategy: 'and',
     is_active: true,
   });
 
@@ -133,10 +136,17 @@ export default function EventConfigTab({ project, onRefresh }) {
       type: types[i] || 'string',
     }));
 
+    const existingFilters = Array.isArray(config.filters) 
+      ? config.filters 
+      : (config.filters?.rules || (Array.isArray(config.metadata_json?.filters) ? config.metadata_json.filters : []));
+    const existingStrategy = (config.filters && !Array.isArray(config.filters) && config.filters.strategy) || 'and';
+
     setEventForm({
       event_type: config.event_type,
       target_urls: urls,
       payload_rules: rules.length ? rules : [{ key: 'order_id', type: 'string' }],
+      filters: Array.isArray(existingFilters) ? existingFilters : [],
+      filter_strategy: existingStrategy,
       is_active: config.is_active ?? true,
     });
     setShowModal(true);
@@ -182,11 +192,26 @@ export default function EventConfigTab({ project, onRefresh }) {
     });
   };
 
-  const handleRemovePayloadRule = (index) => {
-    if (eventForm.payload_rules.length <= 1) return;
+  // Dynamic Filter Rule handlers
+  const handleAddFilter = () => {
     setEventForm(prev => ({
       ...prev,
-      payload_rules: prev.payload_rules.filter((_, i) => i !== index),
+      filters: [...(prev.filters || []), { property: '', operator: 'equals', value: '' }],
+    }));
+  };
+
+  const handleUpdateFilter = (index, field, value) => {
+    setEventForm(prev => {
+      const next = [...(prev.filters || [])];
+      next[index] = { ...next[index], [field]: value };
+      return { ...prev, filters: next };
+    });
+  };
+
+  const handleRemoveFilter = (index) => {
+    setEventForm(prev => ({
+      ...prev,
+      filters: (prev.filters || []).filter((_, i) => i !== index),
     }));
   };
 
@@ -205,6 +230,18 @@ export default function EventConfigTab({ project, onRefresh }) {
       const cleanKeys = eventForm.payload_rules.map(r => r.key.trim()).filter(Boolean);
       const cleanTypes = eventForm.payload_rules.map(r => r.type);
 
+      const cleanFilters = (eventForm.filters || [])
+        .filter(f => f.property && f.property.trim())
+        .map(f => ({
+          property: f.property.trim(),
+          operator: f.operator || 'equals',
+          value: f.value ?? '',
+        }));
+
+      const filtersPayload = cleanFilters.length
+        ? (eventForm.filter_strategy === 'or' ? { strategy: 'or', rules: cleanFilters } : cleanFilters)
+        : null;
+
       let updatedConfigs = [];
 
       if (editingConfigId) {
@@ -216,6 +253,7 @@ export default function EventConfigTab({ project, onRefresh }) {
               target_urls: safeUrls,
               payload_keys: cleanKeys,
               payload_types: cleanTypes,
+              filters: filtersPayload,
               is_active: eventForm.is_active,
             };
           }
@@ -224,6 +262,7 @@ export default function EventConfigTab({ project, onRefresh }) {
             target_urls: Array.isArray(ec.target_urls) && ec.target_urls.length ? ec.target_urls : (Array.isArray(ec.metadata_json?.urls) && ec.metadata_json.urls.length ? ec.metadata_json.urls : [ec.target_url]),
             payload_keys: ec.payload_keys || ec.metadata_json?.payload_keys || ['event.id'],
             payload_types: ec.payload_types || ec.metadata_json?.payload_types || ['string'],
+            filters: ec.filters || ec.metadata_json?.filters || null,
             is_active: ec.is_active ?? true,
           };
         });
@@ -234,6 +273,7 @@ export default function EventConfigTab({ project, onRefresh }) {
           target_urls: Array.isArray(ec.target_urls) && ec.target_urls.length ? ec.target_urls : (Array.isArray(ec.metadata_json?.urls) && ec.metadata_json.urls.length ? ec.metadata_json.urls : [ec.target_url]),
           payload_keys: ec.payload_keys || ec.metadata_json?.payload_keys || ['event.id'],
           payload_types: ec.payload_types || ec.metadata_json?.payload_types || ['string'],
+          filters: ec.filters || ec.metadata_json?.filters || null,
           is_active: ec.is_active ?? true,
         }));
 
@@ -244,6 +284,7 @@ export default function EventConfigTab({ project, onRefresh }) {
             target_urls: safeUrls,
             payload_keys: cleanKeys,
             payload_types: cleanTypes,
+            filters: filtersPayload,
             is_active: eventForm.is_active,
           },
         ];
@@ -444,6 +485,19 @@ export default function EventConfigTab({ project, onRefresh }) {
                       }`}>
                         {config.is_active ?? true ? 'Active' : 'Disabled'}
                       </span>
+                      {/* Filter Rules Badge if present */}
+                      {(() => {
+                        const fCount = Array.isArray(config.filters) ? config.filters.length : (config.filters?.rules?.length || config.metadata_json?.filters?.length || 0);
+                        if (fCount > 0) {
+                          return (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-500/15 text-purple-400 border border-purple-500/30">
+                              <Filter className="h-2.5 w-2.5" />
+                              {fCount} {fCount === 1 ? 'Filter' : 'Filters'} Active
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                   </div>
 
@@ -619,6 +673,108 @@ export default function EventConfigTab({ project, onRefresh }) {
                     </div>
                   ))}
                 </div>
+              </div>
+
+              {/* 🎯 Dynamic Filter Rules (Hookdeck Rule Engine) */}
+              <div className="rounded-2xl border border-purple-500/20 bg-purple-500/5 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="font-bold text-purple-700 dark:text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Filter className="h-3.5 w-3.5" />
+                      Dynamic Filter Rules (Hookdeck Engine)
+                    </label>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      Only forward webhooks if incoming data satisfies these conditions. Unmatched events will be logged as FILTERED.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {/* Strategy toggle */}
+                    <div className="flex items-center rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setEventForm(prev => ({ ...prev, filter_strategy: 'and' }))}
+                        className={`px-2.5 py-1 rounded-md font-semibold transition ${eventForm.filter_strategy === 'and' ? 'bg-purple-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'}`}
+                      >
+                        Match ALL (AND)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEventForm(prev => ({ ...prev, filter_strategy: 'or' }))}
+                        className={`px-2.5 py-1 rounded-md font-semibold transition ${eventForm.filter_strategy === 'or' ? 'bg-purple-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'}`}
+                      >
+                        Match ANY (OR)
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleAddFilter}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10 px-2.5 py-1.5 font-bold text-purple-600 dark:text-purple-400 hover:bg-purple-500/20 transition text-[11px]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>Add Filter Rule</span>
+                    </button>
+                  </div>
+                </div>
+
+                {(!eventForm.filters || eventForm.filters.length === 0) ? (
+                  <div className="p-3 text-center rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
+                    No active filter conditions. All incoming payloads for this event type will be delivered.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {eventForm.filters.map((filter, fIdx) => (
+                      <div key={fIdx} className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-white dark:bg-zinc-900 p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Property path (e.g. status, order.amount, headers.x-event)"
+                          value={filter.property}
+                          onChange={(e) => handleUpdateFilter(fIdx, 'property', e.target.value)}
+                          className="flex-1 min-w-[160px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
+                        />
+
+                        <select
+                          value={filter.operator || 'equals'}
+                          onChange={(e) => handleUpdateFilter(fIdx, 'operator', e.target.value)}
+                          className="w-36 rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
+                        >
+                          <option value="equals">equals (==)</option>
+                          <option value="not_equals">not equals (!=)</option>
+                          <option value="contains">contains</option>
+                          <option value="not_contains">not contains</option>
+                          <option value="greater_than">greater than (&gt;)</option>
+                          <option value="less_than">less than (&lt;)</option>
+                          <option value="gte">&gt;=</option>
+                          <option value="lte">&lt;=</option>
+                          <option value="in">is in (list)</option>
+                          <option value="is_not_empty">is not empty</option>
+                          <option value="is_empty">is empty</option>
+                        </select>
+
+                        {filter.operator !== 'is_empty' && filter.operator !== 'is_not_empty' && (
+                          <input
+                            type="text"
+                            placeholder="Value (e.g. paid, 500, active)"
+                            value={filter.value ?? ''}
+                            onChange={(e) => handleUpdateFilter(fIdx, 'value', e.target.value)}
+                            className="flex-1 min-w-[140px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
+                          />
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFilter(fIdx)}
+                          className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg transition shrink-0"
+                          title="Remove Filter Rule"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Event Info Status Card */}

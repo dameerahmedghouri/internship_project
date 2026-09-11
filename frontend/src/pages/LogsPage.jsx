@@ -66,6 +66,7 @@ const TIME_OPTIONS = [
 const STATUS_OPTIONS = [
   { value: 'ALL', label: 'Status: All' },
   { value: '200', label: '200 OK (Success)' },
+  { value: 'FILTERED', label: 'Filtered (Ignored)' },
   { value: '304', label: '304 Cached' },
   { value: '400', label: '400 Bad Request' },
   { value: '500', label: '500 Server Error' },
@@ -443,6 +444,7 @@ export default function LogsPage({ projectId, embedded = false }) {
       // 2. Status Filter
       let matchesStatus = true;
       if (statusFilter === '200') matchesStatus = (Number(code) >= 200 && Number(code) < 300) || log.status === 'SUCCESS';
+      if (statusFilter === 'FILTERED') matchesStatus = log.status === 'FILTERED' || log.level === 'FILTERED';
       if (statusFilter === '304') matchesStatus = Number(code) === 304;
       if (statusFilter === '400') matchesStatus = Number(code) >= 400 && Number(code) < 500;
       if (statusFilter === '500') matchesStatus = Number(code) >= 500 || Number(code) === 0 || log.status === 'FAILED';
@@ -763,13 +765,15 @@ export default function LogsPage({ projectId, embedded = false }) {
 
                       {/* Kon sa: Clean Status Code Badge */}
                       <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded text-[10px] font-bold font-mono shrink-0 ${
-                        code >= 200 && code < 300 
+                        log.status === 'FILTERED' || log.level === 'FILTERED'
+                          ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                          : code >= 200 && code < 300 
                           ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' 
                           : code === 304
                           ? 'bg-amber-500/15 text-amber-400 border border-amber-500/20'
                           : 'bg-rose-500/15 text-rose-400 border border-rose-500/20'
                       }`}>
-                        {code}
+                        {log.status === 'FILTERED' || log.level === 'FILTERED' ? 'FILTERED' : code}
                       </span>
 
                       {/* Method */}
@@ -819,13 +823,17 @@ export default function LogsPage({ projectId, embedded = false }) {
             <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
               <div className="flex items-center gap-2.5">
                 <span className={`inline-flex items-center px-2.5 py-0.5 rounded text-xs font-bold font-mono ${
-                  currentStatus >= 200 && currentStatus < 300
+                  selectedLog?.status === 'FILTERED' || selectedLog?.level === 'FILTERED'
+                    ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
+                    : currentStatus >= 200 && currentStatus < 300
                     ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                     : currentStatus === 304
                     ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
                     : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
                 }`}>
-                  {currentStatus} {currentStatus >= 200 && currentStatus < 300 ? 'OK' : currentStatus >= 500 ? 'SERVER ERROR' : 'FAILED'}
+                  {selectedLog?.status === 'FILTERED' || selectedLog?.level === 'FILTERED' 
+                    ? 'FILTERED (DROPPED)' 
+                    : `${currentStatus} ${currentStatus >= 200 && currentStatus < 300 ? 'OK' : currentStatus >= 500 ? 'SERVER ERROR' : 'FAILED'}`}
                 </span>
                 <span className="font-mono text-xs font-bold text-zinc-300">
                   {currentMethod}
@@ -854,6 +862,19 @@ export default function LogsPage({ projectId, embedded = false }) {
                 </button>
               </div>
             </div>
+
+            {/* Optional Filter Reason Banner */}
+            {(selectedLog?.status === 'FILTERED' || selectedLog?.level === 'FILTERED' || selectedLog?.error_message?.includes('filter')) && (
+              <div className="rounded-xl border border-purple-500/30 bg-purple-500/10 p-3 text-xs text-purple-300">
+                <div className="font-bold flex items-center gap-1.5 mb-1">
+                  <Filter className="h-3.5 w-3.5" />
+                  Hookdeck Filter Rule Triggered
+                </div>
+                <div className="font-mono text-[11px] text-purple-200/90">
+                  {selectedLog.error_message || 'Payload did not match configured filter rules. Event was safely logged and not forwarded to downstream target.'}
+                </div>
+              </div>
+            )}
 
             {/* Navigation Tabs: Details vs Payload vs Raw JSON */}
             <div className="flex items-center gap-4 text-xs font-semibold border-b border-zinc-800/60 pb-2">

@@ -52,12 +52,17 @@ def normalize_event_config_payload(event: Any) -> Dict[str, Any]:
     event_type = _get_value(event, "event_type")
     normalized_event_type = event_type.strip() if isinstance(event_type, str) else event_type
 
+    filters = _get_value(event, "filters")
+    if filters is not None:
+        metadata["filters"] = filters
+
     return {
         "event_type": normalized_event_type,
         "target_url": candidate_urls[0] if candidate_urls else "",
         "metadata_json": metadata,
         "payload_keys": payload_keys,
         "payload_types": payload_types,
+        "filters": filters,
         "retention_days": _get_value(event, "retention_days"),
         "delete_time": _get_value(event, "delete_time"),
     }
@@ -114,6 +119,7 @@ async def refresh_project_cache(project_id: int, db_session, redis_client=None) 
             "id": ec.id,
             "target_url": ec.target_url,
             "metadata_json": ec.metadata_json,
+            "filters": getattr(ec, "filters", None),
             "is_active": ec.is_active
         }
 

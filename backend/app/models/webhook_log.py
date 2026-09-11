@@ -12,6 +12,7 @@ class WebhookStatus(enum.Enum):
     PENDING = "PENDING"
     SUCCESS = "SUCCESS"
     FAILED = "FAILED"
+    FILTERED = "FILTERED"
 
 
 class WebhookLog(Base):

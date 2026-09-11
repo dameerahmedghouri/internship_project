@@ -99,13 +99,14 @@ function ActionBtn({ label, onClick, variant='secondary' }) {
 }
 
 export default function SettingsPage() {
-  const { user } = useAuth();
+  const { user, updateProfileImage } = useAuth();
   const { theme, setTheme, toggleTheme } = useTheme();
   const [searchParams] = useSearchParams();
   const activeTabParam = searchParams.get('tab') || 'security';
 
   const [feedback, setFeedback]             = useState({ type:'', message:'' });
   const [savingPassword, setSavingPassword] = useState(false);
+  const [savingProfile, setSavingProfile]   = useState(false);
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(true);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showNewPw, setShowNewPw]           = useState(false);
@@ -114,8 +115,28 @@ export default function SettingsPage() {
   const [profileForm, setProfileForm]       = useState({
     companyName: user?.company_name || 'Coinstax',
     email: user?.email || 'admin@example.com',
+    avatarUrl: user?.profile_image || '',
     walletAddress: '0x71C...89A2',
   });
+
+  const handleSaveProfile = async () => {
+    setSavingProfile(true);
+    try {
+      await apiClient.put('/company/profile', {
+        companyName: profileForm.companyName,
+        profile_image: profileForm.avatarUrl || null,
+      });
+      if (updateProfileImage) {
+        await updateProfileImage(profileForm.avatarUrl || null);
+      }
+      setFeedback({ type: 'success', message: 'Profile details and avatar updated successfully!' });
+      setTimeout(() => setFeedback({ type: '', message: '' }), 3000);
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to update profile.' });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
@@ -332,8 +353,83 @@ export default function SettingsPage() {
 
           {/* Profile */}
           {activeTabParam === 'profile' && (
-            <div style={{ background: C.card, border:`1px solid ${C.border}`, borderRadius:'14px', padding:'20px' }}>
-              <h3 style={{ fontSize:'13px', fontWeight:700, color: C.textPrim, margin:'0 0 16px' }}>Profile Details</h3>
+            <div style={{ background: C.card, border:`1px solid ${C.border}`, borderRadius:'14px', padding:'20px', display:'flex', flexDirection:'column', gap:'20px' }}>
+              <div>
+                <h3 style={{ fontSize:'14px', fontWeight:700, color: C.textPrim, margin:'0 0 4px' }}>Profile &amp; Avatar Customization</h3>
+                <p style={{ fontSize:'11px', color: C.textSubtle, margin:0 }}>Manage your display avatar (Google profile picture or custom image) and organization details.</p>
+              </div>
+
+              {/* Avatar Preview & URL */}
+              <div style={{ display:'flex', alignItems:'center', gap:'18px', padding:'16px', background: C.panel, borderRadius:'12px', border:`1px solid ${C.border}` }}>
+                <div style={{ position:'relative', flexShrink:0 }}>
+                  {profileForm.avatarUrl ? (
+                    <img
+                      src={profileForm.avatarUrl}
+                      alt="Avatar"
+                      style={{ width:'64px', height:'64px', borderRadius:'16px', objectFit:'cover', border:`2px solid ${C.accent}` }}
+                      onError={(e) => { e.currentTarget.src = `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(profileForm.companyName || 'EDS')}`; }}
+                    />
+                  ) : (
+                    <div style={{
+                      width:'64px', height:'64px', borderRadius:'16px',
+                      background: C.accent, display:'flex', alignItems:'center',
+                      justifyContent:'center', color:'#050505',
+                      fontWeight:900, fontSize:'20px', border:`2px solid ${C.border}`
+                    }}>
+                      {(profileForm.companyName || 'US').slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <span style={{ position:'absolute', bottom:'-4px', right:'-4px', width:'14px', height:'14px', borderRadius:'50%', background: C.accent, border:'2px solid #000' }} />
+                </div>
+
+                <div style={{ flex:1 }}>
+                  <label style={{ display:'block', fontSize:'11px', fontWeight:600, color: C.textMuted, marginBottom:'6px', textTransform:'uppercase', letterSpacing:'0.06em' }}>
+                    Avatar Image URL (Google Photo, DiceBear, or Image link)
+                  </label>
+                  <input
+                    type="url"
+                    value={profileForm.avatarUrl}
+                    onChange={e => setProfileForm({ ...profileForm, avatarUrl: e.target.value })}
+                    placeholder="https://lh3.googleusercontent.com/... or https://..."
+                    style={{
+                      width:'100%', padding:'9px 12px', borderRadius:'8px',
+                      border:`1px solid ${C.border}`, background: C.canvas,
+                      color: C.textPrim, fontSize:'12px', outline:'none',
+                      transition:'border-color 0.15s', boxSizing:'border-box',
+                    }}
+                    onFocus={e => e.target.style.borderColor = C.accent}
+                    onBlur={e => e.target.style.borderColor = C.border}
+                  />
+                  <div style={{ display:'flex', alignItems:'center', gap:'8px', marginTop:'8px' }}>
+                    <span style={{ fontSize:'10px', color: C.textSubtle }}>Quick Avatars:</span>
+                    {['Bot', 'Fox', 'Pixel', 'Coder'].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setProfileForm({ ...profileForm, avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${preset}` })}
+                        style={{
+                          fontSize:'10px', padding:'3px 8px', borderRadius:'6px',
+                          background: C.card, border:`1px solid ${C.border}`,
+                          color: C.textSec, cursor:'pointer'
+                        }}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                    {profileForm.avatarUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setProfileForm({ ...profileForm, avatarUrl: '' })}
+                        style={{ fontSize:'10px', padding:'3px 8px', borderRadius:'6px', background: C.roseDim, border:`1px solid ${C.roseBdr}`, color: C.rose, cursor:'pointer' }}
+                      >
+                        Reset to Initials
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Organization details */}
               <div style={{ display:'flex', flexDirection:'column', gap:'14px' }}>
                 <div>
                   <label style={{ display:'block', fontSize:'11px', fontWeight:600, color: C.textMuted, marginBottom:'6px', textTransform:'uppercase', letterSpacing:'0.08em' }}>
@@ -354,7 +450,11 @@ export default function SettingsPage() {
                   />
                 </div>
                 <div style={{ display:'flex', justifyContent:'flex-end' }}>
-                  <ActionBtn label="Save Changes" variant="primary" onClick={() => setFeedback({ type:'success', message:'Profile updated!' })} />
+                  <ActionBtn
+                    label={savingProfile ? 'Saving Changes...' : 'Save Changes'}
+                    variant="primary"
+                    onClick={handleSaveProfile}
+                  />
                 </div>
               </div>
             </div>

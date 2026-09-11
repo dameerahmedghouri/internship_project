@@ -87,13 +87,13 @@ def _serialize_log_entry(log: WebhookLog) -> dict:
         or "webhook.received"
     )
     status_name = log.status.name if log.status else "UNKNOWN"
-    level = "SUCCESS" if status_name == "SUCCESS" else "ERROR" if status_name == "FAILED" else "INFO"
+    level = "SUCCESS" if status_name == "SUCCESS" else "ERROR" if status_name == "FAILED" else "FILTERED" if status_name == "FILTERED" else "INFO"
 
     effective_code = log.response_code
     if effective_code is None:
         if status_name == "FAILED":
             effective_code = 500
-        elif status_name == "SUCCESS":
+        elif status_name in ("SUCCESS", "FILTERED"):
             effective_code = 200
 
     is_dlq = getattr(log, "is_dlq_retry", False)

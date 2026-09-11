@@ -391,13 +391,25 @@ export default function Sidebar() {
           borderRadius: '10px', padding: '7px 8px',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '7px', overflow: 'hidden' }}>
-            <div style={{
-              width: '28px', height: '28px', borderRadius: '8px',
-              background: C.accent, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              color: '#050505', fontWeight: 800, fontSize: '11px', flexShrink: 0,
-            }}>
-              {userInitials}
-            </div>
+            {user?.profile_image ? (
+              <img
+                src={user.profile_image}
+                alt="Profile"
+                style={{
+                  width: '28px', height: '28px', borderRadius: '8px',
+                  objectFit: 'cover', border: `1px solid ${C.border}`, flexShrink: 0,
+                }}
+                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+              />
+            ) : (
+              <div style={{
+                width: '28px', height: '28px', borderRadius: '8px',
+                background: C.accent, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                color: '#050505', fontWeight: 800, fontSize: '11px', flexShrink: 0,
+              }}>
+                {userInitials}
+              </div>
+            )}
             <div style={{ overflow: 'hidden' }}>
               <div style={{ fontSize: '11px', fontWeight: 700, color: C.textPrimary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '95px' }}>
                 {user?.email || 'Admin Operator'}

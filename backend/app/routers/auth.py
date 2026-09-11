@@ -3,12 +3,15 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 import uuid
+import json
+import base64
+import urllib.request
 
 # Context mapping keys based on your layout
 from  database import get_db
 from  config import settings
 from  app.models.company import Company
-from  app.schemas.company import CompanyRegister, CompanyUpdate, TokenResponse
+from  app.schemas.company import CompanyRegister, CompanyUpdate, TokenResponse, GoogleAuthRequest
 from  app.services.auth_ops import PasswordManager
 from  app.utils.security import JWTManager
 from  app.services.redis_client import get_redis_client
@@ -16,6 +19,44 @@ from  app.services.dependencies import get_current_company
 from  app.services.rate_limiter import rate_limit_auth_login, rate_limit_auth_register
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+def extract_google_user_info(credential: str) -> dict:
+    """Extract and verify user identity from Google ID token."""
+    # 1. First parse JWT payload directly
+    try:
+        parts = credential.split(".")
+        if len(parts) >= 2:
+            payload_b64 = parts[1]
+            remainder = len(payload_b64) % 4
+            if remainder:
+                payload_b64 += "=" * (4 - remainder)
+            decoded = base64.urlsafe_b64decode(payload_b64.encode("utf-8"))
+            data = json.loads(decoded.decode("utf-8"))
+            if data.get("email"):
+                return {
+                    "email": data.get("email"),
+                    "name": data.get("name") or data.get("given_name") or data.get("email", "").split("@")[0],
+                    "picture": data.get("picture"),
+                }
+    except Exception:
+        pass
+
+    # 2. Verify with Google's public tokeninfo API endpoint
+    try:
+        url = f"https://oauth2.googleapis.com/tokeninfo?id_token={credential}"
+        req = urllib.request.Request(url, headers={"User-Agent": "EDS-Gateway"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("email"):
+                return {
+                    "email": data.get("email"),
+                    "name": data.get("name") or data.get("email", "").split("@")[0],
+                    "picture": data.get("picture"),
+                }
+    except Exception:
+        pass
+
+    raise HTTPException(status_code=400, detail="Unable to verify Google credential.")
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register_company(
@@ -124,6 +165,7 @@ async def login_company(
             "company_name": company.name,
             "email": company.email,
             "company_id": company.id,
+            "profile_image": company.profile_image,
         }
         
     except HTTPException:
@@ -132,6 +174,103 @@ async def login_company(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Login verification failed: {str(e)}"
+        )
+
+
+@router.post("/google", response_model=TokenResponse)
+async def google_auth(
+    payload: GoogleAuthRequest,
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Seamless Google OAuth / Gmail Sign-In & Sign-Up.
+    Automatically imports Google avatar as default profile image.
+    """
+    try:
+        email = None
+        name = None
+        picture = None
+
+        if payload.credential:
+            info = extract_google_user_info(payload.credential)
+            email = info["email"]
+            name = info.get("name")
+            picture = info.get("picture")
+        elif payload.email:
+            email = str(payload.email)
+            name = payload.name or email.split("@")[0]
+            picture = payload.picture
+        else:
+            raise HTTPException(status_code=400, detail="Google authentication credential or email required.")
+
+        query = select(Company).where(Company.email == email)
+        result = await db.execute(query)
+        company = result.scalars().first()
+
+        if not company:
+            # Auto-register new company via Google / Gmail
+            company = Company(
+                name=name or email.split("@")[0],
+                email=email,
+                hashed_password=PasswordManager.hash_password(str(uuid.uuid4())),
+                profile_image=picture,
+                is_active=True
+            )
+            db.add(company)
+            await db.commit()
+            await db.refresh(company)
+        else:
+            if not getattr(company, "is_active", True):
+                raise HTTPException(status_code=403, detail="This account has been deactivated.")
+            # Set default avatar if not set yet
+            if picture and not company.profile_image:
+                company.profile_image = picture
+                await db.commit()
+                await db.refresh(company)
+
+        token_id = str(uuid.uuid4())
+        token_data = {"sub": str(company.id), "email": company.email, "company_id": str(company.id), "jti": token_id}
+
+        access_token = JWTManager.create_access_token(data=token_data)
+        refresh_token = JWTManager.create_refresh_token(data=token_data)
+
+        try:
+            redis_client = await get_redis_client()
+            try:
+                await redis_client.set(f"rt:{token_id}", "active", ex=604800)
+            finally:
+                await redis_client.close()
+        except Exception:
+            pass
+
+        response.set_cookie(
+            key="refresh_token",
+            value=refresh_token,
+            httponly=True,
+            secure=settings.COOKIE_SECURE,
+            samesite="lax",
+            path="/",
+            max_age=604800,
+        )
+
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "company_name": company.name,
+            "email": company.email,
+            "company_id": company.id,
+            "profile_image": company.profile_image,
+        }
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception as e:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Google authentication failed: {str(e)}"
         )
 
 

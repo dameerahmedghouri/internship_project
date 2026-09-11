@@ -20,6 +20,7 @@ class EventConfig(Base):
     delete_time = Column(String(16), nullable=True)
     payload_keys = Column(JSONB, nullable=True)
     payload_types = Column(JSONB, nullable=True)
+    filters = Column(JSONB, nullable=True)  # List of filter rules: [{property, operator, value}]
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

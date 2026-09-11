@@ -115,6 +115,7 @@ async def create_project(
                     delete_time=normalized_event.get("delete_time"),
                     payload_keys=normalized_event.get("payload_keys") or None,
                     payload_types=normalized_event.get("payload_types") or None,
+                    filters=normalized_event.get("filters") or None,
                 )
                 db.add(db_event)
                 if getattr(event, "is_active", True):
@@ -412,6 +413,7 @@ async def get_project(
                 "delete_time": getattr(event, "delete_time", None),
                 "payload_keys": getattr(event, "payload_keys", None),
                 "payload_types": getattr(event, "payload_types", None),
+                "filters": getattr(event, "filters", None),
                 "created_at": event.created_at,
                 "updated_at": event.updated_at,
             }
@@ -534,6 +536,7 @@ async def update_project(
                     db_event.delete_time = normalized_event.get("delete_time")
                     db_event.payload_keys = normalized_event.get("payload_keys") or None
                     db_event.payload_types = normalized_event.get("payload_types") or None
+                    db_event.filters = normalized_event.get("filters") or None
                 else:
                     db_event = EventConfig(
                         project_id=project_id,
@@ -545,6 +548,7 @@ async def update_project(
                         delete_time=normalized_event.get("delete_time"),
                         payload_keys=normalized_event.get("payload_keys") or None,
                         payload_types=normalized_event.get("payload_types") or None,
+                        filters=normalized_event.get("filters") or None,
                     )
                     db.add(db_event)
             
