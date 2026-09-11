@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Date, UniqueConstraint
 from datetime import datetime
 from sqlalchemy.orm import relationship
 from  database import Base
@@ -24,6 +24,16 @@ class Project(Base):
 
     is_active = Column(Boolean, default=True, nullable=False, index=True)
     retention_days = Column(Integer, default=30, nullable=False, index=True)
+    # Retention scheduling fields (added migrations: a1b2c3d4e5f6, b2c3d4e5f6a7)
+    retention_mode = Column(String(32), default="rolling_days", nullable=True)   # 'rolling_days' | 'rolling_time' | 'specific_date' | 'max_count'
+    retention_unit = Column(String(16), default="days", nullable=True)           # 'minutes' | 'hours' | 'days'
+    retention_value = Column(Integer, default=30, nullable=True)
+    retention_filter = Column(String(32), default="all", nullable=True)          # 'all' | 'success_only'
+    retention_max_count = Column(Integer, nullable=True)                         # Max logs cap
+    delete_date = Column(Date, nullable=True)                                      # Used when retention_mode='specific_date'
+    delete_time = Column(String(16), default="02:00", nullable=True)              # HH:MM format
+    last_pruned_at = Column(DateTime, nullable=True)
+    last_pruned_count = Column(Integer, default=0, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

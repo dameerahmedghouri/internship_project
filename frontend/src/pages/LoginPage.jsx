@@ -41,34 +41,34 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="relative min-h-screen w-screen overflow-hidden bg-[#09090b] text-zinc-100 flex items-center justify-center font-sans antialiased">
+    <div style={{ minHeight:'100vh', width:'100vw', overflow:'hidden', background:'#0B0B0C', color:'#E4E4E7', display:'flex', alignItems:'center', justifyContent:'center', fontFamily:"'Inter',sans-serif", WebkitFontSmoothing:'antialiased', position:'relative' }}>
       {/* Premium Background Mesh Grid */}
-      <div className="absolute inset-0 bg-[linear-gradient(to_right,#1f1f2e_1px,transparent_1px),linear-gradient(to_bottom,#1f1f2e_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_50%,#000_70%,transparent_100%)] opacity-[0.15] pointer-events-none" />
+      <div className="absolute inset-0 bg-[linear-gradient(to_right,#1f2430_1px,transparent_1px),linear-gradient(to_bottom,#1f2430_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_50%,#000_70%,transparent_100%)] opacity-[0.15] pointer-events-none" />
       
       {/* Ambient Cosmic Orbs */}
-      <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full blur-[140px] opacity-[0.08] bg-emerald-500 pointer-events-none" />
+      <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full blur-[140px] opacity-[0.08] bg-[#22c55e] pointer-events-none" />
       <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full blur-[140px] opacity-[0.08] bg-indigo-500 pointer-events-none" />
 
       {/* Main Container */}
       <div className="relative z-10 w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-        <div className="grid w-full overflow-hidden rounded-3xl border border-zinc-800/80 bg-zinc-950/40 backdrop-blur-xl shadow-[0_0_80px_-15px_rgba(0,0,0,0.8)] lg:grid-cols-[1.1fr_0.9fr]">
+        <div className="grid w-full overflow-hidden rounded-3xl border border-[#1f1f23] bg-[#121214] shadow-2xl lg:grid-cols-[1.1fr_0.9fr]">
           
           {/* Left Panel: Enterprise Aesthetics & Live Simulation */}
-          <div className="relative flex flex-col justify-between overflow-hidden bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.12),_transparent_40%),linear-gradient(135deg,_#09090b_0%,_#111115_100%)] p-8 sm:p-12 lg:p-16 border-r border-zinc-800/50">
+          <div className="relative flex flex-col justify-between overflow-hidden bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.12),_transparent_40%),linear-gradient(135deg,_#09090b_0%,_#121214_100%)] p-8 sm:p-12 lg:p-16 border-r border-[#1f1f23]">
             <div className="absolute inset-0 bg-[linear-gradient(120deg,_rgba(255,255,255,0.02),_transparent_40%)]" />
             
             {/* Top Tagline */}
             <div className="relative">
-              <div className="inline-flex items-center gap-2.5 rounded-full border border-emerald-500/10 bg-emerald-500/5 px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-400">
+              <div className="inline-flex items-center gap-2.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-emerald-400">
                 <span className="relative flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
                 </span>
                 WEDS Core Console v2.0
               </div>
               
               <h1 className="mt-8 text-4xl font-extrabold tracking-tight text-white leading-tight sm:text-5xl">
-                Sign in to your production <span className="bg-gradient-to-r from-emerald-400 via-teal-300 to-emerald-500 bg-clip-text text-transparent">webhook command center</span>.
+                Sign in to your production <span className="bg-gradient-to-r from-emerald-400 via-emerald-300 to-emerald-400 bg-clip-text text-transparent">webhook command center</span>.
               </h1>
               
               <p className="mt-6 max-w-lg text-base leading-relaxed text-zinc-400">
@@ -78,8 +78,8 @@ export default function LoginPage() {
 
             {/* Middle Section: Premium Interactive-looking Info Cards */}
             <div className="relative mt-12 space-y-4">
-              <div className="group flex items-center gap-4 rounded-2xl border border-zinc-800/80 bg-zinc-900/30 p-4 transition-all duration-300 hover:bg-zinc-900/50 hover:border-zinc-700/80">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-700/50 bg-zinc-950/80 text-emerald-400 transition-colors group-hover:text-emerald-300">
+              <div className="group flex items-center gap-4 rounded-2xl border border-[#1f1f23] bg-[#09090b] p-4 transition-all duration-300 hover:bg-[#18181b] hover:border-[#2b2b30]">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#1f1f23] bg-[#121214] text-emerald-400 transition-colors">
                   <Activity size={18} />
                 </div>
                 <div>
@@ -88,8 +88,8 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              <div className="group flex items-center gap-4 rounded-2xl border border-zinc-800/80 bg-zinc-900/30 p-4 transition-all duration-300 hover:bg-zinc-900/50 hover:border-zinc-700/80">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-700/50 bg-zinc-950/80 text-emerald-400 transition-colors group-hover:text-emerald-300">
+              <div className="group flex items-center gap-4 rounded-2xl border border-[#1f1f23] bg-[#09090b] p-4 transition-all duration-300 hover:bg-[#18181b] hover:border-[#2b2b30]">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#1f1f23] bg-[#121214] text-emerald-400 transition-colors">
                   <Code2 size={18} />
                 </div>
                 <div>
@@ -98,8 +98,8 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              <div className="group flex items-center gap-4 rounded-2xl border border-zinc-800/80 bg-zinc-900/30 p-4 transition-all duration-300 hover:bg-zinc-900/50 hover:border-zinc-700/80">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-700/50 bg-zinc-950/80 text-emerald-400 transition-colors group-hover:text-emerald-300">
+              <div className="group flex items-center gap-4 rounded-2xl border border-[#1f1f23] bg-[#09090b] p-4 transition-all duration-300 hover:bg-[#18181b] hover:border-[#2b2b30]">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#1f1f23] bg-[#121214] text-emerald-400 transition-colors">
                   <Cpu size={18} />
                 </div>
                 <div>
@@ -110,19 +110,19 @@ export default function LoginPage() {
             </div>
 
             {/* Bottom Brand Indicator */}
-            <div className="relative mt-12 flex items-center gap-2.5 text-xs font-semibold uppercase tracking-widest text-zinc-600">
-              <Shield size={12} className="text-emerald-500/80" />
+            <div className="relative mt-12 flex items-center gap-2.5 text-xs font-semibold uppercase tracking-widest text-zinc-500">
+              <Shield size={12} className="text-emerald-400" />
               <span>AES-256 TLS Layer Configured</span>
             </div>
           </div>
 
           {/* Right Panel: Clean Premium Login Form */}
-          <div className="flex flex-col justify-center bg-zinc-950/20 p-8 sm:p-12 lg:p-16">
+          <div className="flex flex-col justify-center bg-[#09090b] p-8 sm:p-12 lg:p-16">
             <div className="w-full max-w-md mx-auto">
               
               {/* Header Branding Panel */}
               <div className="flex items-center gap-4 mb-10">
-                <div className="flex items-center justify-center p-1.5 rounded-2xl bg-zinc-900/80 border border-zinc-850 shadow-inner">
+                <div className="flex items-center justify-center p-1.5 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-inner">
                   <BrandLogo size={48} />
                 </div>
                 <div>
@@ -148,7 +148,7 @@ export default function LoginPage() {
                   </label>
                   <input 
                     id="username" 
-                    className="h-14 w-full rounded-2xl border border-zinc-800 bg-zinc-950/60 px-4 pt-5 pb-2 text-sm font-medium text-zinc-100 outline-none transition-all duration-300 focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 focus:bg-zinc-950" 
+                    className="h-14 w-full rounded-2xl border border-[#1f1f23] bg-[#09090b] px-4 pt-5 pb-2 text-sm font-medium text-zinc-100 outline-none transition-all duration-300 focus:border-[#10b981]" 
                     value={form.username} 
                     onChange={updateField('username')} 
                     autoComplete="email" 
@@ -169,7 +169,7 @@ export default function LoginPage() {
                   </label>
                   <input 
                     id="password" 
-                    className="h-14 w-full rounded-2xl border border-zinc-800 bg-zinc-950/60 px-4 pt-5 pb-2 text-sm font-medium text-zinc-100 outline-none transition-all duration-300 focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/20 focus:bg-zinc-950" 
+                    className="h-14 w-full rounded-2xl border border-[#1f1f23] bg-[#09090b] px-4 pt-5 pb-2 text-sm font-medium text-zinc-100 outline-none transition-all duration-300 focus:border-[#10b981]" 
                     value={form.password} 
                     onChange={updateField('password')} 
                     type="password" 
@@ -179,7 +179,7 @@ export default function LoginPage() {
 
                 {/* Error Banner Container */}
                 {error && (
-                  <div className="rounded-2xl border border-rose-500/10 bg-rose-500/5 px-4 py-3 text-xs font-semibold text-rose-400 leading-relaxed flex items-start gap-2.5">
+                  <div className="rounded-2xl border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-xs font-semibold text-rose-400 leading-relaxed flex items-start gap-2.5">
                     <span className="mt-0.5 text-sm">⚠️</span>
                     <span>{error}</span>
                   </div>
@@ -187,11 +187,11 @@ export default function LoginPage() {
 
                 {/* Submit Trigger Button */}
                 <button 
-                  className="group relative inline-flex w-full h-13 items-center justify-center gap-2 rounded-2xl px-4 py-3.5 font-bold text-sm tracking-wide text-zinc-950 transition-all duration-300 hover:shadow-lg hover:shadow-emerald-500/10 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50" 
+                  className="group relative inline-flex w-full h-13 items-center justify-center gap-2 rounded-2xl px-4 py-3.5 font-bold text-sm tracking-wide text-zinc-950 transition-all duration-300 hover:bg-emerald-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50" 
                   type="submit" 
                   disabled={loading}
                   style={{
-                    background: 'linear-gradient(135deg, #10b981, #059669)',
+                    background: '#10b981',
                   }}
                 >
                   {loading ? (

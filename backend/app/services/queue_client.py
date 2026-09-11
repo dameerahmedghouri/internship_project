@@ -336,10 +336,15 @@ class RabbitMQManager:
             logger.error("Failed to peek RabbitMQ DLQ messages: %s", err)
             return []
 
-    async def requeue_dlq_messages(self, target_ids: list = None) -> dict:
+    async def requeue_dlq_messages(self, target_ids: list = None, max_batch_size: int = 250) -> dict:
         """
         Takes REAL messages directly from RabbitMQ DLQ and pushes them BACK into the main queue.
         Removes them from DLQ via ack() and publishes to main exchange.
+
+        Enterprise Guardrails:
+        - max_batch_size: Caps replay batch (default 250) to prevent broker OOM and thundering herds.
+        - Paced dispatch: Staggers Celery tasks by 0.05s (max ~20 req/s) so target host is not hammered.
+        - Idempotency: Tags each packet with idempotency_key for safe replay.
         """
         await self._ensure_channel()
 
@@ -348,74 +353,120 @@ class RabbitMQManager:
             queue_count = self._get_message_count(dlq_queue)
 
             if queue_count == 0:
-                return {"replayed_count": 0, "replayed_ids": []}
+                return {"replayed_count": 0, "replayed_ids": [], "remaining_count": 0}
 
             requeued_ids = []
             target_set = set(str(i) for i in target_ids) if target_ids and "all" not in target_ids else None
-            drain_limit = queue_count if queue_count > 0 else 500
+            effective_limit = min(queue_count if queue_count > 0 else 500, max_batch_size if target_set is None else 500)
+            unmatched_messages = []
 
-            for _ in range(drain_limit):
-                msg = await dlq_queue.get(fail=False)
-                if not msg:
-                    break
+            try:
+                for _ in range(queue_count if queue_count > 0 else 500):
+                    if len(requeued_ids) >= max_batch_size and target_set is None:
+                        # Batch limit reached: stop draining to protect system and target server
+                        break
 
-                raw_id = str(msg.message_id or "")
-                raw_body = msg.body.decode("utf-8") if isinstance(msg.body, (bytes, bytearray)) else str(msg.body)
+                    msg = await dlq_queue.get(fail=False)
+                    if not msg:
+                        break
 
-                parsed_body = {}
-                parsed_event_id = None
-                try:
-                    parsed_body = json.loads(raw_body)
-                    if isinstance(parsed_body, dict):
-                        delivery_packet = parsed_body.get("delivery_packet") or parsed_body
-                        parsed_event_id = parsed_body.get("event_id") or (delivery_packet.get("event_id") if isinstance(delivery_packet, dict) else None)
-                except Exception:
-                    pass
+                    raw_id = str(msg.message_id or "")
+                    raw_body = msg.body.decode("utf-8") if isinstance(msg.body, (bytes, bytearray)) else str(msg.body)
 
-                should_requeue = False
-                if target_set is None:  # "all"
-                    should_requeue = True
-                else:
-                    if raw_id and raw_id in target_set:
-                        should_requeue = True
-                    elif parsed_event_id and str(parsed_event_id) in target_set:
-                        should_requeue = True
-                    else:
-                        for tid in target_set:
-                            if tid and (tid in raw_id or tid in raw_body or (parsed_event_id and tid in str(parsed_event_id))):
+                    parsed_body = {}
+                    parsed_event_id = None
+                    try:
+                        parsed_body = json.loads(raw_body)
+                        if isinstance(parsed_body, dict):
+                            delivery_packet = parsed_body.get("delivery_packet") or parsed_body
+                            parsed_event_id = parsed_body.get("event_id") or (delivery_packet.get("event_id") if isinstance(delivery_packet, dict) else None)
+                    except Exception:
+                        pass
+
+                    # Filter out internal celery tasks (e.g. cleanup tasks) when replaying
+                    is_internal_task = isinstance(parsed_body, list) or (isinstance(parsed_body, dict) and "delivery_packet" not in parsed_body and not parsed_event_id)
+
+                    should_requeue = False
+                    if not is_internal_task:
+                        if target_set is None:  # "all"
+                            should_requeue = True
+                        else:
+                            if raw_id and raw_id in target_set:
                                 should_requeue = True
-                                break
+                            elif parsed_event_id and str(parsed_event_id) in target_set:
+                                should_requeue = True
+                            else:
+                                for tid in target_set:
+                                    if tid and (tid in raw_id or tid in raw_body or (parsed_event_id and tid in str(parsed_event_id))):
+                                        should_requeue = True
+                                        break
 
-                if should_requeue:
-                    # 1. Acknowledge and remove from DLQ
-                    await msg.ack()
-                    
-                    # 2. Parse payload to get the delivery packet and tag with DLQ Replay metadata
-                    delivery_packet = parsed_body.get("delivery_packet") if isinstance(parsed_body, dict) else parsed_body
-                    if isinstance(delivery_packet, dict):
-                        prev_attempt = int(delivery_packet.get("attempt_number") or 5)
-                        delivery_packet["attempt_number"] = max(6, prev_attempt + 1)
-                        delivery_packet["is_replayed"] = True
-                        delivery_packet["source"] = "DLQ Replay"
+                    if should_requeue:
+                        # 1. Acknowledge and remove from DLQ
+                        await msg.ack()
+                        
+                        # 2. Parse payload to get the delivery packet and tag with DLQ Replay metadata
+                        delivery_packet = parsed_body.get("delivery_packet") if isinstance(parsed_body, dict) else parsed_body
+                        event_key = parsed_event_id or raw_id or f"evt_{int(time.time()*1000)}"
+                        if isinstance(delivery_packet, dict):
+                            prev_attempt = int(delivery_packet.get("attempt_number") or 5)
+                            prev_dlq_count = int(delivery_packet.get("dlq_retry_count") or 0)
+                            delivery_packet["attempt_number"] = max(6, prev_attempt + 1)
+                            delivery_packet["dlq_retry_count"] = prev_dlq_count + 1
+                            delivery_packet["is_replayed"] = True
+                            delivery_packet["is_dlq_retry"] = True
+                            delivery_packet["source"] = "DLQ Replay"
+                            delivery_packet["idempotency_key"] = str(delivery_packet.get("event_id") or event_key)
+
+                            # Preserve core routing fields if present at root of parsed_body
+                            if isinstance(parsed_body, dict):
+                                for key in ["project_id", "company_id", "target_url", "event_type", "event_id"]:
+                                    if not delivery_packet.get(key) and parsed_body.get(key):
+                                        delivery_packet[key] = parsed_body[key]
+                                if not delivery_packet.get("data_payload"):
+                                    delivery_packet["data_payload"] = parsed_body.get("data_payload") or parsed_body.get("payload")
+                        else:
+                            delivery_packet = {
+                                "raw_content": raw_body,
+                                "event_id": parsed_event_id,
+                                "attempt_number": 6,
+                                "dlq_retry_count": 1,
+                                "is_replayed": True,
+                                "is_dlq_retry": True,
+                                "source": "DLQ Replay",
+                                "idempotency_key": str(event_key),
+                            }
+
+                        # 3. Publish back into main queue with staggered pacing (~20 req/s)
+                        from app.services.celery_worker import dispatch_webhook_task
+                        stagger_sec = round(min(len(requeued_ids) * 0.05, 30.0), 2)
+                        dispatch_webhook_task.apply_async(
+                            kwargs={"delivery_packet": delivery_packet},
+                            countdown=stagger_sec,
+                            queue="webhook_delivery_queue"
+                        )
+                        requeued_ids.append(parsed_event_id or raw_id or f"msg_{len(requeued_ids)+1}")
                     else:
-                        delivery_packet = {"raw_content": raw_body, "attempt_number": 6, "is_replayed": True, "source": "DLQ Replay"}
+                        # Collect unmatched message to safely nack after draining loop
+                        unmatched_messages.append(msg)
+            finally:
+                for m in unmatched_messages:
+                    try:
+                        await m.nack(requeue=True)
+                    except Exception as nack_err:
+                        logger.warning("Failed to nack unmatched message back to DLQ: %s", nack_err)
 
-                    # 3. Publish back into main queue AS A PROPER CELERY TASK
-                    from app.services.celery_worker import dispatch_webhook_task
-                    dispatch_webhook_task.apply_async(
-                        kwargs={"delivery_packet": delivery_packet},
-                        queue="webhook_delivery_queue"
-                    )
-                    requeued_ids.append(parsed_event_id or raw_id or f"msg_{len(requeued_ids)+1}")
-                else:
-                    # Return unmatched message to DLQ
-                    await msg.nack(requeue=True)
-
-            return {"replayed_count": len(requeued_ids), "replayed_ids": requeued_ids}
+            remaining = max(0, queue_count - len(requeued_ids))
+            return {
+                "replayed_count": len(requeued_ids),
+                "remaining_count": remaining,
+                "is_partial_batch": remaining > 0,
+                "replayed_ids": requeued_ids,
+            }
 
         except Exception as err:
             logger.error("Failed to requeue RabbitMQ DLQ messages: %s", err)
-            return {"replayed_count": 0, "replayed_ids": [], "error": str(err)}
+            return {"replayed_count": 0, "remaining_count": 0, "replayed_ids": [], "error": str(err)}
 
     async def discard_dlq_messages(self, target_ids: list = None) -> dict:
         """
@@ -435,45 +486,52 @@ class RabbitMQManager:
             discarded_ids = []
             target_set = set(str(i) for i in target_ids) if target_ids and "all" not in target_ids else None
             drain_limit = queue_count if queue_count > 0 else 500
+            unmatched_messages = []
 
-            for _ in range(drain_limit):
-                msg = await dlq_queue.get(fail=False)
-                if not msg:
-                    break
+            try:
+                for _ in range(drain_limit):
+                    msg = await dlq_queue.get(fail=False)
+                    if not msg:
+                        break
 
-                raw_id = str(msg.message_id or "")
-                raw_body = msg.body.decode("utf-8") if isinstance(msg.body, (bytes, bytearray)) else str(msg.body)
+                    raw_id = str(msg.message_id or "")
+                    raw_body = msg.body.decode("utf-8") if isinstance(msg.body, (bytes, bytearray)) else str(msg.body)
 
-                parsed_event_id = None
-                try:
-                    parsed_json = json.loads(raw_body)
-                    if isinstance(parsed_json, dict):
-                        delivery_packet = parsed_json.get("delivery_packet") or parsed_json
-                        parsed_event_id = parsed_json.get("event_id") or (delivery_packet.get("event_id") if isinstance(delivery_packet, dict) else None)
-                except Exception:
-                    pass
+                    parsed_event_id = None
+                    try:
+                        parsed_json = json.loads(raw_body)
+                        if isinstance(parsed_json, dict):
+                            delivery_packet = parsed_json.get("delivery_packet") or parsed_json
+                            parsed_event_id = parsed_json.get("event_id") or (delivery_packet.get("event_id") if isinstance(delivery_packet, dict) else None)
+                    except Exception:
+                        pass
 
-                should_discard = False
-                if target_set is None:  # "all"
-                    should_discard = True
-                else:
-                    if raw_id and raw_id in target_set:
-                        should_discard = True
-                    elif parsed_event_id and str(parsed_event_id) in target_set:
+                    should_discard = False
+                    if target_set is None:  # "all"
                         should_discard = True
                     else:
-                        for tid in target_set:
-                            if tid and (tid in raw_id or tid in raw_body or (parsed_event_id and tid in str(parsed_event_id))):
-                                should_discard = True
-                                break
+                        if raw_id and raw_id in target_set:
+                            should_discard = True
+                        elif parsed_event_id and str(parsed_event_id) in target_set:
+                            should_discard = True
+                        else:
+                            for tid in target_set:
+                                if tid and (tid in raw_id or tid in raw_body or (parsed_event_id and tid in str(parsed_event_id))):
+                                    should_discard = True
+                                    break
 
-                if should_discard:
-                    # Ack to permanently delete from RabbitMQ DLQ
-                    await msg.ack()
-                    discarded_ids.append(parsed_event_id or raw_id or f"discarded_{len(discarded_ids)+1}")
-                else:
-                    # Keep unmatched message in DLQ
-                    await msg.nack(requeue=True)
+                    if should_discard:
+                        # Ack to permanently delete from RabbitMQ DLQ
+                        await msg.ack()
+                        discarded_ids.append(parsed_event_id or raw_id or f"discarded_{len(discarded_ids)+1}")
+                    else:
+                        unmatched_messages.append(msg)
+            finally:
+                for m in unmatched_messages:
+                    try:
+                        await m.nack(requeue=True)
+                    except Exception as nack_err:
+                        logger.warning("Failed to nack unmatched message back to DLQ: %s", nack_err)
 
             return {"discarded_count": len(discarded_ids), "discarded_ids": discarded_ids}
 

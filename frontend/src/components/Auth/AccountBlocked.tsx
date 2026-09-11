@@ -39,10 +39,9 @@ const AccountBlocked: React.FC = () => {
         variants={containerVariants}
         initial="hidden"
         animate="visible"
-        className="max-w-md w-full rounded-xl p-8"
+        className="max-w-md w-full rounded-2xl p-8 border border-[#1f1f23] shadow-card-dark"
         style={{
           backgroundColor: THEME.colors.surface,
-          boxShadow: THEME.shadows.xl,
         }}
       >
         {/* Icon */}

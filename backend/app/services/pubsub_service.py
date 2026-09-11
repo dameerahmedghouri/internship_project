@@ -57,11 +57,35 @@ async def publish_metrics_snapshot(company_id: int, snapshot: dict, project_id: 
     """
     Publish a full metrics snapshot to the company-scoped channel and optionally project-scoped channel.
     Called by the Celery worker and Gateway after metrics update.
+    Includes both WS-style (short) and REST-style (normalized) field names for frontend compatibility.
     """
     redis = None
     try:
         redis = await get_redis_client()
-        payload = {"type": "DASHBOARD_UPDATE", **snapshot}
+        # Build payload with both naming conventions so frontend handles either
+        _total = snapshot.get("total_webhooks", 0)
+        _failed = snapshot.get("failed_count", 0)
+        _success_rate = snapshot.get("success_rate", None)
+        _failure_rate_pct = (
+            round((_failed / max(_total, 1)) * 100, 2) if _total > 0 else 0.0
+        )
+        _success_cnt = snapshot.get("success_count", snapshot.get("successful_count", 0))
+        normalized_extras = {
+            # REST-style normalized names expected by DashboardPage
+            "total_webhooks_24h": _total,
+            "successful_count": _success_cnt,
+            "failed_count": _failed,
+            "success_rate_pct": _success_rate,
+            "failure_rate_pct": _failure_rate_pct,
+        }
+        if "active_projects" in snapshot:
+            normalized_extras["active_projects_count"] = snapshot["active_projects"]
+        if "total_projects" in snapshot:
+            normalized_extras["total_projects_count"] = snapshot["total_projects"]
+        if "dlq_count" in snapshot:
+            normalized_extras["total_dlq_count"] = snapshot["dlq_count"]
+
+        payload = {"type": "DASHBOARD_UPDATE", **snapshot, **normalized_extras}
         if project_id:
             payload["project_id"] = project_id
         serialized = json.dumps(payload)
@@ -74,6 +98,7 @@ async def publish_metrics_snapshot(company_id: int, snapshot: dict, project_id: 
     finally:
         if redis:
             await redis.aclose()
+
 
 
 async def publish_dlq_event(company_id: int, event_type: str, item: Optional[dict] = None) -> None:

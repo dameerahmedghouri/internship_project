@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Search, 
   RefreshCw, 
@@ -18,30 +18,164 @@ import {
   FileText,
   Filter,
   Layers,
-  ChevronRight
+  ChevronRight,
+  AlertTriangle
 } from 'lucide-react';
 import ProtectedLayout from '../components/ProtectedLayout';
 import apiClient from '@/api/client';
 import { useAuth } from '../context/AuthContext';
+import { useParams } from 'react-router-dom';
 import { WS_ENDPOINTS, withToken } from '@/utils/constants';
+import LogTrafficAreaChart from '@/components/logs/LogTrafficAreaChart';
+import RetentionManager from '@/components/project/RetentionManager';
+// ── Safe date formatting helpers ─────────────────────────────
+const parseSafeDate = (val) => {
+  if (!val) return null;
+  try {
+    const s = typeof val === 'string' ? val.replace(' ', 'T') : val;
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+  } catch {
+    return null;
+  }
+};
+
+const safeIso = (val) => {
+  const d = parseSafeDate(val);
+  return d ? d.toISOString() : (typeof val === 'string' && val.trim() ? val : new Date().toISOString());
+};
+
+const safeTime = (val) => {
+  const d = parseSafeDate(val);
+  return d ? d.toLocaleTimeString('en-GB', { hour:'2-digit', minute:'2-digit', second:'2-digit' }) : '—:——:——';
+};
+
+const safeDate = (val) => {
+  const d = parseSafeDate(val);
+  return d ? d.toLocaleDateString('en-GB', { day:'2-digit', month:'short' }) : '— —';
+};
+
+const TIME_OPTIONS = [
+  { value: '15M', label: 'Last 15 minutes (Live)' },
+  { value: '1H', label: 'Last 1 hour' },
+  { value: '24H', label: 'Last 24 hours' },
+  { value: '7D', label: 'Last 7 days' },
+  { value: 'ALL', label: 'All time' },
+];
+
+const STATUS_OPTIONS = [
+  { value: 'ALL', label: 'Status: All' },
+  { value: '200', label: '200 OK (Success)' },
+  { value: '304', label: '304 Cached' },
+  { value: '400', label: '400 Bad Request' },
+  { value: '500', label: '500 Server Error' },
+  { value: 'PENDING', label: 'Pending / Processing' },
+];
+
+const PRODUCT_OPTIONS = [
+  { value: 'ALL', label: 'Product: All' },
+  { value: 'orders', label: 'Orders Webhooks' },
+  { value: 'auth', label: 'Auth Events' },
+  { value: 'storage', label: 'Storage API' },
+  { value: 'system', label: 'System Health' },
+];
+
+const METHOD_OPTIONS = [
+  { value: 'ALL', label: 'Method: All' },
+  { value: 'GET', label: 'GET' },
+  { value: 'POST', label: 'POST' },
+  { value: 'PUT', label: 'PUT' },
+  { value: 'DELETE', label: 'DELETE' },
+];
+
+function FilterDropdown({ value, onChange, options, minWidth = '130px' }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const dropdownRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setIsOpen(false);
+      }
+    };
+    if (isOpen) {
+      document.addEventListener('mousedown', handleOutsideClick);
+      document.addEventListener('touchstart', handleOutsideClick);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('touchstart', handleOutsideClick);
+    };
+  }, [isOpen]);
+
+  const selectedOption = options.find((o) => o.value === value) || options[0];
+
+  return (
+    <div className="relative shrink-0" ref={dropdownRef}>
+      <button
+        type="button"
+        onClick={() => setIsOpen((prev) => !prev)}
+        className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900 dark:bg-[#161618] hover:bg-zinc-800 text-zinc-200 border border-zinc-700 dark:border-[#27272a] px-3 py-1.5 font-semibold text-xs focus:outline-none transition active:scale-95 cursor-pointer shadow-sm"
+        style={{ minWidth }}
+      >
+        <span className="truncate">{selectedOption?.label}</span>
+        <ChevronDown size={13} className={`text-zinc-400 shrink-0 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`} />
+      </button>
+
+      {isOpen && (
+        <div 
+          className="absolute left-0 top-full mt-1.5 rounded-xl border border-zinc-700/80 bg-[#161618] p-1 shadow-2xl z-50 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-100 max-h-64 overflow-y-auto"
+          style={{ minWidth: '150px', width: 'max-content' }}
+        >
+          {options.map((opt) => {
+            const isSelected = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  onChange(opt.value);
+                  setIsOpen(false);
+                }}
+                className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 rounded-lg text-xs font-medium text-left transition cursor-pointer ${
+                  isSelected
+                    ? 'bg-emerald-500/15 text-emerald-400 font-semibold'
+                    : 'text-zinc-300 hover:bg-zinc-800/90 hover:text-white'
+                }`}
+              >
+                <span>{opt.label}</span>
+                {isSelected && <Check size={12} className="text-emerald-400 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function LogsPage({ projectId, embedded = false }) {
   const { user } = useAuth();
+  const params = useParams();
+  const effectiveProjectId = projectId || params?.projectId || user?.current_project_id || 1;
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [logPage, setLogPage] = useState(1);
+  const [hasOlderLogs, setHasOlderLogs] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [showRetentionModal, setShowRetentionModal] = useState(false);
   
   // Drawer state: ONLY open when a log is explicitly clicked by user!
   const [selectedLog, setSelectedLog] = useState(null);
+  const isInteractingRef = useRef(false);
   
   // Toolbar state
   const [searchQuery, setSearchQuery] = useState('');
-  const [timeFilter, setTimeFilter] = useState('24H'); // '1H', '24H', '7D', 'CUSTOM', 'ALL'
+  const [timeFilter, setTimeFilter] = useState('ALL'); // 'ALL' | '15M' | '1H' | '24H' | '7D' | 'CUSTOM'
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [productFilter, setProductFilter] = useState('ALL');
   const [methodFilter, setMethodFilter] = useState('ALL');
   const [showChart, setShowChart] = useState(true);
-  const [showConsoleQuery, setShowConsoleQuery] = useState(false);
-  const [consoleQueryText, setConsoleQueryText] = useState('SELECT * FROM logs WHERE status >= 200 LIMIT 100;');
   
   // Custom Date Modal state
   const [showCustomDateModal, setShowCustomDateModal] = useState(false);
@@ -56,11 +190,16 @@ export default function LogsPage({ projectId, embedded = false }) {
     const metadata = log?.metadata || {};
     const statusName = log?.status || metadata?.status || 'UNKNOWN';
     const rawCode = log?.response_code ?? log?.status_code ?? metadata?.response_code ?? metadata?.status_code;
-    const responseCode = rawCode ?? (statusName === 'FAILED' ? 500 : (statusName === 'SUCCESS' ? 200 : 202));
+    const responseCode = rawCode ?? (statusName === 'FAILED' ? 500 : (statusName === 'SUCCESS' ? 200 : (statusName === 'PENDING' ? 202 : 200)));
     const createdAt = log?.created_at || log?.timestamp || metadata?.created_at || '';
     const eventType = log?.event_type || metadata?.event_type || log?.delivery_packet?.event_type || '';
     const targetUrl = log?.target_url || log?.path || metadata?.target_url || log?.delivery_packet?.target_url || '';
     const httpMethod = log?.http_method || metadata?.http_method || log?.delivery_packet?.http_method || 'POST';
+    const duration = log?.processing_duration_ms ?? metadata?.processing_duration_ms ?? log?.duration_ms ?? metadata?.duration_ms ?? null;
+    const isDlq = Boolean(log?.is_dlq_retry ?? metadata?.is_dlq_retry ?? (log?.delivery_source === 'DLQ_RETRY') ?? (log?.source === 'DLQ Replay'));
+    const attempt = Number(log?.attempt_number ?? log?.attempt ?? metadata?.attempt ?? 1);
+    const errorMsg = log?.error_message || metadata?.error_message || '';
+    const deliverySrc = log?.delivery_source || (isDlq ? 'DLQ_RETRY' : 'DIRECT');
 
     return {
       ...log,
@@ -72,22 +211,50 @@ export default function LogsPage({ projectId, embedded = false }) {
       target_url: targetUrl,
       path: targetUrl,
       http_method: httpMethod,
+      processing_duration_ms: duration,
+      duration_ms: duration,
+      is_dlq_retry: isDlq,
+      attempt_number: attempt,
+      delivery_source: deliverySrc,
+      error_message: errorMsg,
       payload: log?.payload || metadata?.request_payload || log?.delivery_packet?.payload || {},
       metadata,
     };
   };
 
-  const fetchLogs = async (silent = false) => {
+  const fetchLogs = async (silent = false, signal, nextPage = 1, append = false) => {
+    if (silent && isInteractingRef.current) {
+      return; // Skip silent background polling if user is actively interacting with dropdowns
+    }
+    const token = user?.access_token || (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user'))?.access_token : null);
+    if (!token) {
+      setLogs([]);
+      setLoading(false);
+      setLoadError('');
+      return;
+    }
+
     if (!silent) setLoading(true);
     try {
-      const endpoint = projectId
-        ? `/v1/projects/${projectId}/logs?limit=100`
-        : '/v1/webhooks/logs?limit=100';
-      const { data } = await apiClient.get(endpoint);
+      const targetId = effectiveProjectId;
+      const endpoint = targetId
+        ? `/v1/projects/${targetId}/logs?limit=200`
+        : '/v1/webhooks/logs?limit=200';
+      const { data } = await apiClient.get(endpoint, { signal, params: { page: nextPage, limit: 200 } });
       const rawList = Array.isArray(data) ? data : (data?.logs || []);
-      setLogs(rawList.map(normalizeLog));
+      const normalized = rawList.map(normalizeLog);
+      setLogs((current) => {
+        if (!append) return normalized;
+        const existingIds = new Set(current.map((item) => item.id || item.event_id));
+        return [...current, ...normalized.filter((item) => !existingIds.has(item.id || item.event_id))];
+      });
+      setLogPage(nextPage);
+      setHasOlderLogs(normalized.length === 200);
+      setLoadError('');
     } catch (err) {
-      console.warn('Failed to fetch live logs:', err);
+      if (err?.code !== 'ERR_CANCELED' && err?.name !== 'CanceledError') {
+        setLoadError(err?.response?.data?.detail || err?.message || 'Failed to load logs.');
+      }
     } finally {
       if (!silent) setLoading(false);
     }
@@ -97,66 +264,157 @@ export default function LogsPage({ projectId, embedded = false }) {
   const [autoScroll, setAutoScroll] = useState(true);
 
   useEffect(() => {
-    fetchLogs(false);
+    const controller = new AbortController();
+    fetchLogs(false, controller.signal);
 
+    let socket = null;
     let eventSource = null;
     let reconnectTimer = null;
+    let pollInterval = null;
     let retryCount = 0;
+    let flushTimer = null;
 
-    const connectSSE = () => {
-      const token = user?.access_token || (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user'))?.access_token : null);
-      if (!token) return;
+    const token = user?.access_token || (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user'))?.access_token : null);
 
-      const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-      const sseUrl = projectId
-        ? `${baseUrl}/v1/logs/stream?project_id=${projectId}&token=${encodeURIComponent(token)}`
-        : `${baseUrl}/v1/logs/stream?token=${encodeURIComponent(token)}`;
+    // ── High-Performance Log Ingestion Buffer (Prevents Frontend Lag/Freezing) ──
+    const incomingQueueRef = { current: [] };
+    const flushQueue = () => {
+      flushTimer = null;
+      if (incomingQueueRef.current.length === 0) return;
 
-      try {
-        eventSource = new EventSource(sseUrl);
+      // If user is actively interacting with dropdowns, postpone flush
+      if (isInteractingRef.current) {
+        flushTimer = setTimeout(flushQueue, 1000);
+        return;
+      }
 
-        eventSource.onmessage = (event) => {
-          try {
-            const payload = JSON.parse(event.data);
-            if (payload && (payload.id || payload.event_id)) {
-              const normalizedPayload = normalizeLog(payload);
-              setLogs((prevLogs) => {
-                const targetId = normalizedPayload.id || normalizedPayload.event_id;
-                const index = prevLogs.findIndex(
-                  (l) => (l.id && l.id === targetId) || (l.event_id && l.event_id === targetId)
-                );
-                if (index !== -1) {
-                  const updatedLogs = [...prevLogs];
-                  updatedLogs[index] = { ...updatedLogs[index], ...normalizedPayload };
-                  return updatedLogs;
-                }
-                // Cap buffer at 500 entries to prevent memory pressure
-                return [normalizedPayload, ...prevLogs].slice(0, 500);
-              });
-            }
-          } catch (err) {
-            console.warn('SSE log parse error:', err);
+      const incomingBatch = incomingQueueRef.current;
+      incomingQueueRef.current = [];
+
+      setLogs((prev) => {
+        const idMap = new Map();
+        // Index existing logs
+        for (let i = 0; i < prev.length; i++) {
+          const l = prev[i];
+          const key = l.id || l.event_id;
+          if (key) idMap.set(key, l);
+        }
+        // Merge incoming batch (updating existing or prepending new)
+        for (let i = 0; i < incomingBatch.length; i++) {
+          const item = incomingBatch[i];
+          const key = item.id || item.event_id;
+          if (key) {
+            const existing = idMap.get(key);
+            idMap.set(key, existing ? { ...existing, ...item } : item);
           }
-        };
+        }
+        // Retain max 500 logs sorted by created_at descending
+        return Array.from(idMap.values())
+          .sort((a, b) => {
+            const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+            const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+            return tb - ta;
+          })
+          .slice(0, 500);
+      });
+    };
 
-        eventSource.onerror = () => {
-          try { eventSource.close(); } catch {}
-          const delay = Math.min(1000 * Math.pow(2, retryCount), 15000);
-          retryCount++;
-          reconnectTimer = setTimeout(connectSSE, delay);
-        };
-      } catch (err) {
-        console.warn('SSE connection error:', err);
+    const handleIncomingLog = (raw) => {
+      if (!raw || raw.type === 'connected') return;
+      if (Array.isArray(raw)) {
+        for (let i = 0; i < raw.length; i++) {
+          incomingQueueRef.current.push(normalizeLog(raw[i]));
+        }
+      } else {
+        incomingQueueRef.current.push(normalizeLog(raw));
+      }
+
+      if (!flushTimer) {
+        flushTimer = setTimeout(flushQueue, 80); // Lightning-fast real-time streaming
       }
     };
 
-    connectSSE();
+    if (effectiveProjectId && token) {
+      // 1. Primary: Dedicated Zero-Latency WebSocket for Project Logs
+      const connectWs = () => {
+        try {
+          const wsUrl = withToken(WS_ENDPOINTS.LOGS(effectiveProjectId), token);
+          socket = new WebSocket(wsUrl);
+
+          socket.onmessage = (event) => {
+            try {
+              const payload = JSON.parse(event.data);
+              handleIncomingLog(payload);
+            } catch (err) {
+              console.warn('Log WS message parse error:', err);
+            }
+          };
+
+          socket.onclose = () => {
+            const delay = Math.min(1000 * Math.pow(2, retryCount), 10000);
+            retryCount++;
+            reconnectTimer = setTimeout(connectWs, delay);
+          };
+
+          socket.onerror = () => {
+            try { socket.close(); } catch {}
+          };
+        } catch (err) {
+          console.warn('Log WebSocket error:', err);
+        }
+      };
+
+      connectWs();
+    } else if (token) {
+      // 2. Company-wide Live Stream via Server-Sent Events (SSE)
+      const connectSSE = () => {
+        try {
+          const baseUrl = import.meta.env.VITE_API_URL ?? import.meta.env.VITE_API_BASE_URL ?? '';
+          const sseUrl = `${baseUrl}/v1/logs/stream?token=${encodeURIComponent(token)}`;
+          eventSource = new EventSource(sseUrl);
+
+          eventSource.onmessage = (event) => {
+            try {
+              const payload = JSON.parse(event.data);
+              handleIncomingLog(payload);
+            } catch (err) {
+              console.warn('SSE log parse error:', err);
+            }
+          };
+
+          eventSource.onerror = () => {
+            try { eventSource.close(); } catch {}
+            const delay = Math.min(1000 * Math.pow(2, retryCount), 10000);
+            retryCount++;
+            reconnectTimer = setTimeout(connectSSE, delay);
+          };
+        } catch (err) {
+          console.warn('SSE connection error:', err);
+        }
+      };
+
+      connectSSE();
+    }
+
+    // 3. Resilient Fallback Polling (Every 15 seconds, silent background refresh)
+    pollInterval = setInterval(() => {
+      fetchLogs(true);
+    }, 15000);
 
     return () => {
+      if (flushTimer) clearTimeout(flushTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (eventSource) eventSource.close();
+      if (pollInterval) clearInterval(pollInterval);
+      if (socket) {
+        socket.onclose = null;
+        try { socket.close(); } catch {}
+      }
+      if (eventSource) {
+        eventSource.onerror = null;
+        try { eventSource.close(); } catch {}
+      }
     };
-  }, [projectId, user]);
+  }, [effectiveProjectId, user?.access_token]);
 
 
   // 100% Working Multi-Filter Calculation
@@ -184,10 +442,11 @@ export default function LogsPage({ projectId, embedded = false }) {
 
       // 2. Status Filter
       let matchesStatus = true;
-      if (statusFilter === '200') matchesStatus = Number(code) >= 200 && Number(code) < 300;
+      if (statusFilter === '200') matchesStatus = (Number(code) >= 200 && Number(code) < 300) || log.status === 'SUCCESS';
       if (statusFilter === '304') matchesStatus = Number(code) === 304;
       if (statusFilter === '400') matchesStatus = Number(code) >= 400 && Number(code) < 500;
-      if (statusFilter === '500') matchesStatus = Number(code) >= 500 || Number(code) === 0;
+      if (statusFilter === '500') matchesStatus = Number(code) >= 500 || Number(code) === 0 || log.status === 'FAILED';
+      if (statusFilter === 'PENDING') matchesStatus = log.status === 'PENDING' || Number(code) === 202;
 
       // 3. Product / Event Filter
       let matchesProduct = true;
@@ -204,9 +463,11 @@ export default function LogsPage({ projectId, embedded = false }) {
 
       // 5. Time Range Filter
       let matchesTime = true;
-      if (timeFilter === '1H') matchesTime = (now - logTime) <= 60 * 60 * 1000;
-      if (timeFilter === '24H') matchesTime = (now - logTime) <= 24 * 60 * 60 * 1000;
-      if (timeFilter === '7D') matchesTime = (now - logTime) <= 7 * 24 * 60 * 60 * 1000;
+      if (timeFilter === '15M') matchesTime = Math.abs(now - logTime) <= 15 * 60 * 1000;
+      if (timeFilter === '1H') matchesTime = Math.abs(now - logTime) <= 60 * 60 * 1000;
+      if (timeFilter === '24H') matchesTime = Math.abs(now - logTime) <= 24 * 60 * 60 * 1000;
+      if (timeFilter === '7D') matchesTime = Math.abs(now - logTime) <= 7 * 24 * 60 * 60 * 1000;
+      if (timeFilter === 'ALL') matchesTime = true;
       if (timeFilter === 'CUSTOM' && customStartDate && customEndDate) {
         const start = new Date(customStartDate).getTime();
         const end = new Date(customEndDate).getTime() + 24 * 60 * 60 * 1000;
@@ -262,9 +523,12 @@ export default function LogsPage({ projectId, embedded = false }) {
   const currentTarget = currentSelection.target_url || currentSelection.path || currentSelection.delivery_packet?.target_url || '';
   const currentEvent = currentSelection.event_type || currentSelection.delivery_packet?.event_type || '';
   const currentPayload = currentSelection.payload || currentSelection.delivery_packet?.payload || {};
+  const currentIsDlq = Boolean(currentSelection.is_dlq_retry || currentSelection.delivery_source === 'DLQ_RETRY' || (currentSelection.attempt_number && currentSelection.attempt_number > 5));
+  const currentAttempt = currentSelection.attempt_number || currentSelection.attempt || 1;
+  const currentError = currentSelection.error_message || currentSelection.metadata?.error_message || null;
 
   const content = (
-    <div className="flex flex-col h-full w-full font-sans text-zinc-800 dark:text-zinc-200 select-none pb-8">
+    <div className="flex flex-col h-full w-full font-sans text-zinc-800 dark:text-zinc-200 pb-8">
       
       {/* 🚀 1. Supabase-Style Control Toolbar */}
       <div className="flex flex-col gap-3 border-b border-zinc-200 dark:border-zinc-800 pb-3 mb-4">
@@ -329,17 +593,13 @@ export default function LogsPage({ projectId, embedded = false }) {
           {/* Filter Options Matching Screenshot */}
           <div className="flex items-center gap-2 overflow-x-auto">
             
-            {/* Time Range Selector Pill */}
-            <select
+            {/* Time Range Selector */}
+            <FilterDropdown
               value={timeFilter}
-              onChange={(e) => setTimeFilter(e.target.value)}
-              className="rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 px-3 py-1.5 font-semibold text-[11px] focus:outline-none shrink-0 cursor-pointer"
-            >
-              <option value="1H">Last 1 hour</option>
-              <option value="24H">Last 24 hours</option>
-              <option value="7D">Last 7 days</option>
-              <option value="ALL">All time</option>
-            </select>
+              onChange={setTimeFilter}
+              options={TIME_OPTIONS}
+              minWidth="145px"
+            />
 
             {/* Custom Date Filter Button */}
             <button
@@ -356,43 +616,28 @@ export default function LogsPage({ projectId, embedded = false }) {
             </button>
 
             {/* Status Filter */}
-            <select
+            <FilterDropdown
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 px-2.5 py-1.5 text-zinc-700 dark:text-zinc-300 font-medium focus:outline-none shrink-0 cursor-pointer"
-            >
-              <option value="ALL">Status: All</option>
-              <option value="200">200 OK</option>
-              <option value="304">304 Cached</option>
-              <option value="400">400 Bad Request</option>
-              <option value="500">500 Server Error</option>
-            </select>
+              onChange={setStatusFilter}
+              options={STATUS_OPTIONS}
+              minWidth="130px"
+            />
 
             {/* Product / Domain Filter */}
-            <select
+            <FilterDropdown
               value={productFilter}
-              onChange={(e) => setProductFilter(e.target.value)}
-              className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 px-2.5 py-1.5 text-zinc-700 dark:text-zinc-300 font-medium focus:outline-none shrink-0 cursor-pointer"
-            >
-              <option value="ALL">Product: All</option>
-              <option value="orders">Orders Webhooks</option>
-              <option value="auth">Auth Events</option>
-              <option value="storage">Storage API</option>
-              <option value="system">System Health</option>
-            </select>
+              onChange={setProductFilter}
+              options={PRODUCT_OPTIONS}
+              minWidth="135px"
+            />
 
             {/* Method Filter */}
-            <select
+            <FilterDropdown
               value={methodFilter}
-              onChange={(e) => setMethodFilter(e.target.value)}
-              className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 px-2.5 py-1.5 text-zinc-700 dark:text-zinc-300 font-medium focus:outline-none shrink-0 cursor-pointer"
-            >
-              <option value="ALL">Method: All</option>
-              <option value="GET">GET</option>
-              <option value="POST">POST</option>
-              <option value="PUT">PUT</option>
-              <option value="DELETE">DELETE</option>
-            </select>
+              onChange={setMethodFilter}
+              options={METHOD_OPTIONS}
+              minWidth="110px"
+            />
 
             {/* Chart Toggle Button */}
             <button
@@ -408,6 +653,17 @@ export default function LogsPage({ projectId, embedded = false }) {
               <span>Chart</span>
             </button>
 
+            {/* Retention & DB Pruning Button */}
+            <button
+              type="button"
+              onClick={() => setShowRetentionModal(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 px-2.5 py-1.5 font-medium text-xs shrink-0 transition active:scale-95"
+              title="Manage Retention Window & Prune Expired Database Logs"
+            >
+              <Clock className="h-3.5 w-3.5 text-amber-400" />
+              <span>Retention & Prune</span>
+            </button>
+
             {/* Export Download Button */}
             <button
               type="button"
@@ -418,82 +674,26 @@ export default function LogsPage({ projectId, embedded = false }) {
               <Download className="h-3.5 w-3.5" />
             </button>
 
-            {/* Console SQL/API Query Toggle Button (>_) */}
-            <button
-              type="button"
-              onClick={() => setShowConsoleQuery(!showConsoleQuery)}
-              className={`p-2 rounded-lg border shrink-0 transition ${
-                showConsoleQuery
-                  ? 'border-indigo-500 bg-indigo-500/10 text-indigo-500'
-                  : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
-              }`}
-              title="Open SQL Query Console (>_)"
-            >
-              <span className="font-mono text-xs font-bold font-mono">&gt;_</span>
-            </button>
-
           </div>
 
         </div>
       </div>
 
-      {/* 💻 Console SQL Query Input Overlay (>_) */}
-      {showConsoleQuery && (
-        <div className="mb-4 rounded-xl border border-indigo-500/30 bg-zinc-950 p-3 font-mono text-xs space-y-2">
-          <div className="flex items-center justify-between text-indigo-400 font-bold text-[11px]">
-            <span>SQL / API LOG QUERY CONSOLE</span>
-            <button type="button" onClick={() => setShowConsoleQuery(false)} className="text-zinc-500 hover:text-white">
-              <X size={14} />
-            </button>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={consoleQueryText}
-              onChange={(e) => setConsoleQueryText(e.target.value)}
-              className="flex-1 bg-black/60 border border-zinc-800 rounded-lg px-3 py-1.5 text-emerald-400 outline-none font-mono"
-            />
-            <button
-              type="button"
-              onClick={() => fetchLogs(false)}
-              className="rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-sans font-bold px-3 py-1.5 text-xs transition"
-            >
-              Run Query
-            </button>
-          </div>
+      {loadError && (
+        <div className="dashboard-alert mb-4" role="alert" aria-live="assertive">
+          <span>{loadError}</span>
+          <button type="button" onClick={() => fetchLogs(false)} disabled={loading}>Retry</button>
         </div>
       )}
 
-      {/* 📈 2. Supabase Mini Timeline Histogram Bar Chart */}
+      {/* 📈 2. Real-Time Analytics Traffic Area Chart (With Peak Badge & Wave) */}
       {showChart && (
-        <div className="flex flex-col gap-1 border-b border-zinc-200 dark:border-zinc-800 pb-4 mb-4">
-          <div className="text-[10px] font-mono text-zinc-400">Logs / Time</div>
-          <div className="h-10 w-full flex items-end justify-between gap-1 pt-2">
-            {chartData.map((bucket) => {
-              const maxCount = Math.max(1, ...chartData.map((item) => item.count));
-              const hPct = bucket.count === 0 ? 8 : Math.max(12, Math.round((bucket.count / maxCount) * 100));
-              const barColor = bucket.count === 0
-                ? 'bg-zinc-800/40'
-                : bucket.hasError
-                  ? 'bg-rose-500 hover:bg-rose-400 shadow-sm shadow-rose-500/30'
-                  : bucket.hasWarn
-                    ? 'bg-amber-400 hover:bg-amber-300'
-                    : 'bg-emerald-500 hover:bg-emerald-400 shadow-sm shadow-emerald-500/30';
-
-              return (
-                <div 
-                  key={bucket.id} 
-                  className={`flex-1 rounded-t transition cursor-pointer ${barColor}`} 
-                  style={{ height: `${hPct}%` }}
-                  title={`${bucket.count} log entries (${bucket.hasError ? 'Errors' : 'Success'})`}
-                />
-              );
-            })}
-          </div>
-          <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 pt-1">
-            <span>Recent Activity</span>
-            <span>Real-time Ingress Stream</span>
-          </div>
+        <div className="mb-6 max-w-6xl mx-auto w-full">
+          <LogTrafficAreaChart 
+            logs={logs} 
+            timeFilter={timeFilter} 
+            onSelectLog={(log) => setSelectedLog(log)}
+          />
         </div>
       )}
 
@@ -501,10 +701,27 @@ export default function LogsPage({ projectId, embedded = false }) {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start flex-1">
         
         {/* Stream Table: Spans full 12 cols if no row selected; spans 7 cols when row is clicked! */}
-        <div className={`${selectedLog ? 'lg:col-span-7' : 'lg:col-span-12'} flex flex-col border border-zinc-200 dark:border-zinc-800 rounded-xl overflow-hidden bg-white dark:bg-[#0c0e17] shadow-sm transition-all duration-200`}>
-          <div className="divide-y divide-zinc-100 dark:divide-zinc-800/60 font-mono text-xs max-h-[580px] overflow-y-auto">
-            {filteredLogs.length === 0 ? (
-              <div className="p-8 text-center text-xs text-zinc-400">
+        {/* Stream Table: Spans full 12 cols if no row selected; spans 7 cols when row is clicked */}
+        <div className={`${selectedLog ? 'lg:col-span-7' : 'lg:col-span-12'} flex flex-col border border-[#26262a] rounded-2xl overflow-hidden bg-[#161618] shadow-xl transition-all duration-200`}>
+          
+          {/* Clean, Uniform Table Header */}
+          <div className="flex items-center justify-between px-4 py-2.5 bg-[#121215] border-b border-[#222226] font-mono text-[11px] text-zinc-500 font-bold uppercase tracking-wider select-none">
+            <div className="flex items-center gap-4 min-w-0 flex-1">
+              <span className="w-28 shrink-0">Timestamp</span>
+              <span className="w-14 shrink-0 text-center">Status</span>
+              <span className="w-12 shrink-0">Method</span>
+              <span className="flex-1 truncate">Endpoint / Event</span>
+            </div>
+            <span className="w-4 shrink-0"></span>
+          </div>
+
+          <div className="divide-y divide-[#26262a] font-mono text-xs max-h-[580px] overflow-y-auto custom-scrollbar">
+            {loading && logs.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 p-8 text-xs text-zinc-400" role="status" aria-live="polite">
+                <RefreshCw className="h-4 w-4 animate-spin text-emerald-400" /> Loading delivery logs...
+              </div>
+            ) : filteredLogs.length === 0 ? (
+              <div className="p-8 text-center text-xs text-zinc-400 font-sans">
                 No matching log records found for the selected filters.
               </div>
             ) : (
@@ -512,108 +729,115 @@ export default function LogsPage({ projectId, embedded = false }) {
                 const code = log.response_code || log.status_code || 200;
                 const method = log.http_method || log.delivery_packet?.http_method || 'POST';
                 const path = log.path || log.target_url || log.delivery_packet?.target_url || '/v1/webhooks';
+                const eventName = log.event_type || log.delivery_packet?.event_type;
                 const isSelected = selectedLog?.id === log.id;
 
-                const formattedTime = log.created_at
-                  ? new Date(log.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-                  : '17:49:18';
-
-                const formattedDate = log.created_at
-                  ? new Date(log.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })
-                  : '23 Oct';
+                const formattedTime = safeTime(log.created_at || log.timestamp);
+                const formattedDate = safeDate(log.created_at || log.timestamp);
 
                 return (
                   <div
                     key={log.id || idx}
-                    onClick={() => setSelectedLog(log)}
+                    onClick={() => setSelectedLog(isSelected ? null : log)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setSelectedLog(isSelected ? null : log);
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Inspect ${method} ${path}, status ${code}`}
                     className={`flex items-center justify-between px-4 py-3 cursor-pointer transition select-none ${
                       isSelected
-                        ? 'bg-zinc-100 dark:bg-zinc-800/90 text-zinc-900 dark:text-white font-semibold border-l-4 border-emerald-500 shadow-sm'
-                        : 'hover:bg-zinc-50 dark:hover:bg-zinc-900/50 text-zinc-600 dark:text-zinc-300'
+                        ? 'bg-[#222226] text-white font-semibold border-l-4 border-emerald-500 shadow-sm'
+                        : 'hover:bg-[#1a1a1e] text-zinc-300 border-l-4 border-transparent'
                     }`}
                   >
-                    <div className="flex items-center gap-4 truncate">
-                      {/* Date & Timestamp */}
-                      <span className="text-[11px] text-zinc-400 shrink-0 w-28">
+                    {/* Uniform Row: Kab (Timestamp) -> Kon sa (Status) -> Kahan aaya (Method & Target/Event) */}
+                    <div className="flex items-center gap-4 min-w-0 flex-1 truncate">
+                      {/* Kab: Date & Time */}
+                      <span className="text-[11px] text-zinc-400 font-mono shrink-0 w-28">
                         {formattedDate} {formattedTime}
                       </span>
 
-                      {/* Status Code Badge */}
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                      {/* Kon sa: Clean Status Code Badge */}
+                      <span className={`inline-flex items-center justify-center min-w-[42px] px-2 py-0.5 rounded text-[10px] font-bold font-mono shrink-0 ${
                         code >= 200 && code < 300 
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' 
+                          ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' 
                           : code === 304
-                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20'
-                          : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                          ? 'bg-amber-500/15 text-amber-400 border border-amber-500/20'
+                          : 'bg-rose-500/15 text-rose-400 border border-rose-500/20'
                       }`}>
                         {code}
                       </span>
 
-                      {/* HTTP Method */}
-                      <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400 shrink-0 w-12">
+                      {/* Method */}
+                      <span className="text-[11px] font-bold font-mono text-zinc-400 shrink-0 w-12">
                         {method}
                       </span>
 
-                      {/* Endpoint Path / Event Name */}
-                      <span className="text-[11px] truncate font-mono text-zinc-800 dark:text-zinc-200">
-                        {path}
+                      {/* Kahan aaya: Endpoint Path & Event Name */}
+                      <span className="text-[11px] truncate font-mono text-zinc-200 flex-1">
+                        {eventName ? (
+                          <>
+                            <span className="text-zinc-400 font-medium">{eventName}</span>
+                            <span className="text-zinc-600 mx-1.5">•</span>
+                            <span className="text-zinc-200">{path}</span>
+                          </>
+                        ) : (
+                          path
+                        )}
                       </span>
                     </div>
 
-                    <ChevronRight className={`h-4 w-4 text-zinc-400 transition-transform ${isSelected ? 'rotate-90 text-emerald-500' : 'group-hover:translate-x-1'}`} />
+                    {/* Chevron Indicator */}
+                    <ChevronRight className={`h-4 w-4 text-zinc-500 transition-transform shrink-0 ml-2 ${isSelected ? 'rotate-90 text-emerald-400' : ''}`} />
                   </div>
                 );
               })
             )}
           </div>
 
-          <div className="p-3 border-t border-zinc-100 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/40 text-center">
+          <div className="p-3 border-t border-[#26262a] bg-[#141416] text-center">
             <button
               type="button"
-              onClick={() => fetchLogs(false)}
-              className="text-xs font-semibold text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition"
+              onClick={() => fetchLogs(false, undefined, logPage + 1, true)}
+              disabled={!hasOlderLogs || loading}
+              className="text-xs font-medium text-zinc-400 hover:text-zinc-200 transition"
             >
-              Load older log entries
+              {hasOlderLogs ? 'Load older log entries' : 'No older log entries'}
             </button>
           </div>
         </div>
 
-        {/* Right Details Inspector Drawer (5 cols) ONLY SHOWN WHEN A LOG ROW IS CLICKED! */}
+        {/* Right Details Inspector Drawer: Simple, Clean, Understandable & Clear DLQ Details */}
         {selectedLog && (
-          <div className="lg:col-span-5 border border-zinc-200 dark:border-zinc-800 rounded-xl p-5 bg-white dark:bg-[#0c0e17] shadow-lg font-sans flex flex-col gap-4 sticky top-4">
+          <div className="w-full lg:col-span-5 border border-[#26262a] rounded-2xl p-5 bg-[#161618] shadow-xl font-sans flex flex-col gap-4 sticky top-4">
             
-            {/* Drawer Top Tabs Header with Close 'X' Button */}
-            <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-3">
-              <div className="flex items-center gap-4 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setInspectorTab('details')}
-                  className={`pb-1 transition border-b-2 ${
-                    inspectorTab === 'details'
-                      ? 'border-emerald-500 text-zinc-900 dark:text-white font-bold'
-                      : 'border-transparent text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  Details
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInspectorTab('raw')}
-                  className={`pb-1 transition border-b-2 ${
-                    inspectorTab === 'raw'
-                      ? 'border-emerald-500 text-zinc-900 dark:text-white font-bold'
-                      : 'border-transparent text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  Raw JSON
-                </button>
+            {/* Drawer Header: Status, Method & Close */}
+            <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className={`inline-flex items-center px-2.5 py-0.5 rounded text-xs font-bold font-mono ${
+                  currentStatus >= 200 && currentStatus < 300
+                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                    : currentStatus === 304
+                    ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                    : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                }`}>
+                  {currentStatus} {currentStatus >= 200 && currentStatus < 300 ? 'OK' : currentStatus >= 500 ? 'SERVER ERROR' : 'FAILED'}
+                </span>
+                <span className="font-mono text-xs font-bold text-zinc-300">
+                  {currentMethod}
+                </span>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => copyPayload(inspectorTab === 'raw' ? currentSelection : currentPayload)}
-                  className="flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-emerald-500 transition"
+                  className="flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-emerald-400 transition px-2 py-1 rounded hover:bg-zinc-800"
+                  title="Copy JSON Payload"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   <span>{copiedPayload ? 'Copied!' : 'Copy'}</span>
@@ -623,7 +847,7 @@ export default function LogsPage({ projectId, embedded = false }) {
                 <button
                   type="button"
                   onClick={() => setSelectedLog(null)}
-                  className="p-1 rounded-md text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-white transition"
+                  className="p-1 rounded-md text-zinc-400 hover:bg-zinc-800 hover:text-white transition"
                   title="Close Inspector"
                 >
                   <X className="h-4 w-4" />
@@ -631,110 +855,186 @@ export default function LogsPage({ projectId, embedded = false }) {
               </div>
             </div>
 
-            {/* Inspector Body */}
-            {inspectorTab === 'details' ? (
-              <div className="space-y-4 text-xs font-sans">
+            {/* Navigation Tabs: Details vs Payload vs Raw JSON */}
+            <div className="flex items-center gap-4 text-xs font-semibold border-b border-zinc-800/60 pb-2">
+              <button
+                type="button"
+                onClick={() => setInspectorTab('details')}
+                className={`pb-1 transition border-b-2 ${
+                  inspectorTab === 'details'
+                    ? 'border-emerald-500 text-white font-bold'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Details
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('payload')}
+                className={`pb-1 transition border-b-2 ${
+                  inspectorTab === 'payload'
+                    ? 'border-emerald-500 text-white font-bold'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Payload
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('raw')}
+                className={`pb-1 transition border-b-2 ${
+                  inspectorTab === 'raw'
+                    ? 'border-emerald-500 text-white font-bold'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Raw Log
+              </button>
+            </div>
+
+            {/* TAB 1: DETAILS (Simple, Clean, Understandable + Clear DLQ Notice) */}
+            {inspectorTab === 'details' && (
+              <div className="space-y-3.5 text-xs font-sans">
                 
-                {/* Status Code row */}
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-500 font-medium">Status</span>
-                  <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold font-mono ${
-                    currentStatus >= 200 && currentStatus < 300
-                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                      : currentStatus === 304
-                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20'
-                      : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20'
-                  }`}>
-                    {currentStatus}
-                  </span>
-                </div>
+                {/* ⚡ DLQ REPLAY NOTICE: Prominent if replayed from DLQ */}
+                {currentIsDlq ? (
+                  <div className="p-3.5 rounded-xl border border-purple-500/40 bg-purple-500/10 flex items-start gap-3">
+                    <div className="p-1.5 rounded-lg bg-purple-500/20 text-purple-300 mt-0.5 shrink-0">
+                      <RefreshCw className="h-4 w-4 text-purple-400" />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-purple-300">⚡ Dead Letter Queue (DLQ) Replay</span>
+                        <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-purple-500/25 text-purple-200 border border-purple-500/40">
+                          Attempt #{currentAttempt}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-purple-200/90 leading-relaxed">
+                        Ye event Dead Letter Queue se retry hua hai. Initial delivery fail hone ke baad system ne isko DLQ pipeline se replay kiya.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="px-3 py-2 rounded-lg border border-zinc-800 bg-[#121214] flex items-center justify-between text-[11px]">
+                    <span className="text-zinc-400 font-medium">Delivery Mode</span>
+                    <span className="text-zinc-200 font-mono font-semibold">Direct Webhook Ingress (Normal)</span>
+                  </div>
+                )}
 
-                {/* Method row */}
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-500 font-medium">Method</span>
-                  <span className="font-bold font-mono text-zinc-900 dark:text-white">
-                    {currentMethod}
-                  </span>
-                </div>
+                {/* ❌ FAILURE REASON: Prominent alert if delivery failed or error exists */}
+                {(currentStatus >= 400 || currentError) && (
+                  <div className="p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 flex items-start gap-3">
+                    <div className="p-1.5 rounded-lg bg-rose-500/20 text-rose-400 mt-0.5 shrink-0">
+                      <AlertTriangle className="h-4 w-4" />
+                    </div>
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <span className="text-xs font-bold text-rose-400">Delivery Failure Reason</span>
+                      <p className="text-[11px] text-rose-200 font-mono break-words leading-relaxed">
+                        {currentError || `Destination server returned HTTP ${currentStatus} Error`}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
-                {/* Timestamp row */}
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-500 font-medium">Timestamp</span>
-                  <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300">
-                    {currentSelection.created_at ? new Date(currentSelection.created_at).toISOString() : new Date().toISOString()}
-                  </span>
-                </div>
-
-                {/* Event Type */}
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-500 font-medium">Event Type</span>
-                  <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                    {currentEvent}
-                  </span>
-                </div>
-
-                {/* Target Endpoint URL */}
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-500 font-medium">Target URL</span>
-                  <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300 truncate max-w-[200px]">
-                    {currentTarget}
-                  </span>
-                </div>
-
-                {/* IP Address */}
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-500 font-medium">IP Address</span>
-                  <span className="font-mono text-xs text-zinc-800 dark:text-zinc-200">
-                    {currentSelection.ip_address || 'Unavailable'}
-                  </span>
-                </div>
-
-                {/* Origin Country */}
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-500 font-medium">Origin Country</span>
-                  <span className="font-bold text-zinc-800 dark:text-zinc-200">
-                    {currentSelection.country || 'Unknown'}
-                  </span>
-                </div>
-
-                {/* Referer */}
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-500 font-medium">Referer</span>
-                  <a
-                    href={currentSelection.referer || '#'}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline truncate max-w-[200px]"
-                  >
-                    {currentSelection.referer || 'Not provided'}
-                  </a>
-                </div>
-
-                {/* Request Metadata JSON code block matching user screenshot */}
-                <div className="space-y-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 font-mono flex items-center gap-1">
-                      <FileText className="h-3.5 w-3.5 text-emerald-500" />
-                      REQUEST METADATA
+                {/* Key Details Card */}
+                <div className="rounded-xl border border-zinc-800 bg-[#121214] p-3.5 divide-y divide-zinc-800/60 space-y-2.5 font-sans">
+                  
+                  {/* Event Type */}
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-zinc-400 font-medium">Event Type</span>
+                    <span className="font-mono font-bold text-emerald-400">
+                      {currentEvent || 'webhook.event'}
                     </span>
                   </div>
-                  <pre className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800/80 bg-zinc-50 dark:bg-zinc-950 text-emerald-600 dark:text-emerald-400 font-mono text-[11px] overflow-x-auto max-h-60 leading-relaxed shadow-inner">
+
+                  {/* Target URL */}
+                  <div className="flex items-center justify-between pt-2.5">
+                    <span className="text-zinc-400 font-medium shrink-0">Target URL</span>
+                    <span className="font-mono text-[11px] text-zinc-200 truncate max-w-[220px] text-right" title={currentTarget}>
+                      {currentTarget || '—'}
+                    </span>
+                  </div>
+
+                  {/* Timestamp */}
+                  <div className="flex items-center justify-between pt-2.5">
+                    <span className="text-zinc-400 font-medium">Timestamp</span>
+                    <span className="font-mono text-[11px] text-zinc-300">
+                      {safeIso(currentSelection.created_at || currentSelection.timestamp)}
+                    </span>
+                  </div>
+
+                  {/* Delivery Attempt */}
+                  <div className="flex items-center justify-between pt-2.5">
+                    <span className="text-zinc-400 font-medium">Delivery Attempt</span>
+                    <span className="font-mono font-bold text-zinc-200">
+                      Attempt #{currentAttempt} {currentIsDlq ? '(via DLQ)' : ''}
+                    </span>
+                  </div>
+
+                  {/* Latency / Processing Duration */}
+                  <div className="flex items-center justify-between pt-2.5">
+                    <span className="text-zinc-400 font-medium">Response Latency</span>
+                    <span className="font-mono text-zinc-300">
+                      {currentSelection.processing_duration_ms != null 
+                        ? `${currentSelection.processing_duration_ms} ms` 
+                        : currentSelection.metadata?.processing_duration_ms != null 
+                        ? `${currentSelection.metadata.processing_duration_ms} ms` 
+                        : '—'}
+                    </span>
+                  </div>
+
+                </div>
+
+                {/* Quick Payload Preview */}
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 font-mono flex items-center gap-1.5">
+                      <FileText className="h-3.5 w-3.5 text-emerald-400" />
+                      Payload Data
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setInspectorTab('payload')}
+                      className="text-[11px] text-emerald-400 hover:underline font-medium"
+                    >
+                      Expand View &rarr;
+                    </button>
+                  </div>
+                  <pre className="p-3.5 rounded-xl border border-zinc-800 bg-[#101012] text-emerald-400 font-mono text-[11px] overflow-x-auto max-h-48 leading-relaxed shadow-inner">
                     {JSON.stringify(currentPayload, null, 2)}
                   </pre>
                 </div>
 
               </div>
-            ) : (
-              /* 100% Complete RAW JSON View (Displays FULL raw object details) */
+            )}
+
+            {/* TAB 2: REQUEST PAYLOAD FULL VIEW */}
+            {inspectorTab === 'payload' && (
               <div className="space-y-3">
                 <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-zinc-400 font-mono">
-                  <span className="flex items-center gap-1.5">
-                    <Code2 className="h-4 w-4 text-indigo-400" />
-                    FULL RAW LOG OBJECT
+                  <span className="flex items-center gap-1.5 text-emerald-400">
+                    <FileText className="h-4 w-4" />
+                    Full Request Payload JSON
                   </span>
-                  <span className="text-[10px] bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded text-zinc-500">JSON</span>
+                  <span className="text-[10px] bg-zinc-800 px-2 py-0.5 rounded text-zinc-400">JSON</span>
                 </div>
-                <pre className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-950 text-zinc-100 font-mono text-[11px] overflow-x-auto max-h-[500px] leading-relaxed shadow-inner">
+                <pre className="p-4 rounded-xl border border-zinc-800 bg-[#101012] text-emerald-400 font-mono text-[11px] overflow-x-auto max-h-[460px] leading-relaxed shadow-inner">
+                  {JSON.stringify(currentPayload, null, 2)}
+                </pre>
+              </div>
+            )}
+
+            {/* TAB 3: COMPLETE RAW LOG RECORD */}
+            {inspectorTab === 'raw' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-zinc-400 font-mono">
+                  <span className="flex items-center gap-1.5 text-indigo-400">
+                    <Code2 className="h-4 w-4" />
+                    Raw Database Log Record
+                  </span>
+                  <span className="text-[10px] bg-zinc-800 px-2 py-0.5 rounded text-zinc-400">JSON</span>
+                </div>
+                <pre className="p-4 rounded-xl border border-zinc-800 bg-[#101012] text-zinc-200 font-mono text-[11px] overflow-x-auto max-h-[460px] leading-relaxed shadow-inner">
                   {JSON.stringify(currentSelection, null, 2)}
                 </pre>
               </div>
@@ -745,60 +1045,39 @@ export default function LogsPage({ projectId, embedded = false }) {
 
       </div>
 
-      {/* 🗓️ CUSTOM DATE RANGE PICKER MODAL */}
+      {/* Custom Date Range Modal */}
       {showCustomDateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 pb-3">
-              <h3 className="text-sm font-extrabold text-zinc-900 dark:text-white flex items-center gap-2">
-                <Calendar className="h-4 w-4 text-emerald-500" />
-                Filter Logs by Custom Date Range
-              </h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-[#121214] p-6 shadow-2xl">
+            <h3 className="text-base font-bold text-white mb-4">Custom Date Range</h3>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-400 mb-1.5">Start Date</label>
+                <input
+                  type="datetime-local"
+                  value={customStartDate}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-400 mb-1.5">End Date</label>
+                <input
+                  type="datetime-local"
+                  value={customEndDate}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="mt-6 flex items-center justify-end gap-3">
               <button
                 type="button"
                 onClick={() => setShowCustomDateModal(false)}
-                className="text-zinc-400 hover:text-white"
+                className="rounded-xl border border-zinc-800 px-4 py-2 text-xs font-semibold text-zinc-300 hover:bg-zinc-800 transition"
               >
-                <X className="h-5 w-5" />
+                Cancel
               </button>
-            </div>
-
-            <div className="space-y-4 text-xs font-sans">
-              <div className="space-y-1.5">
-                <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">Start Date</label>
-                <input
-                  type="date"
-                  value={customStartDate}
-                  onChange={(e) => setCustomStartDate(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white font-mono"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">End Date</label>
-                <input
-                  type="date"
-                  value={customEndDate}
-                  onChange={(e) => setCustomEndDate(e.target.value)}
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-3 pt-3 border-t border-zinc-100 dark:border-zinc-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setCustomStartDate('');
-                  setCustomEndDate('');
-                  setTimeFilter('24H');
-                  setShowCustomDateModal(false);
-                }}
-                className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2 font-semibold text-zinc-600 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:text-white"
-              >
-                Reset
-              </button>
-
               <button
                 type="button"
                 onClick={() => {
@@ -812,6 +1091,33 @@ export default function LogsPage({ projectId, embedded = false }) {
                 Apply Date Filter
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ⏱️ RETENTION & DATABASE PRUNING MODAL */}
+      {showRetentionModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
+          <div className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto custom-scrollbar rounded-2xl border border-[#26262a] bg-[#0c0c0e] p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[#1f1f23] pb-3">
+              <span className="text-xs font-mono font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-2">
+                <Database size={14} className="text-amber-400" />
+                Live Database Retention & Pruning Console
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowRetentionModal(false)}
+                className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-zinc-800 transition"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <RetentionManager
+              projectId={effectiveProjectId}
+              onUpdateSuccess={() => {
+                fetchLogs(false);
+              }}
+            />
           </div>
         </div>
       )}

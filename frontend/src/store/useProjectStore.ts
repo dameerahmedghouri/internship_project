@@ -88,11 +88,11 @@ interface ProjectStoreState {
 
   // Actions
   setCompanyProjects: (projects: ProjectSummary[]) => void;
-  setCompanyMetrics: (metrics: CompanyMetrics | null) => void;
+  setCompanyMetrics: (metrics: CompanyMetrics | null | ((prev: CompanyMetrics | null) => CompanyMetrics | null)) => void;
   setCompanyMetricsLoading: (loading: boolean) => void;
   
   setActiveProject: (project: ProjectDetail | null) => void;
-  setProjectMetrics: (metrics: ProjectMetrics | null) => void;
+  setProjectMetrics: (metrics: ProjectMetrics | null | ((prev: ProjectMetrics | null) => ProjectMetrics | null)) => void;
   setProjectCredentials: (creds: { api_key: string; secret_key: string } | null) => void;
   setProjectLoading: (loading: boolean) => void;
   setActiveTab: (tab: ProjectTabType) => void;
@@ -122,7 +122,13 @@ export const useProjectStore = create<ProjectStoreState>()((set) => ({
   ...initialProjectState,
 
   setCompanyProjects: (companyProjects) => set({ companyProjects }),
-  setCompanyMetrics: (companyMetrics) => set({ companyMetrics }),
+  setCompanyMetrics: (companyMetrics) =>
+    set((state) => ({
+      companyMetrics:
+        typeof companyMetrics === "function"
+          ? (companyMetrics as (prev: CompanyMetrics | null) => CompanyMetrics | null)(state.companyMetrics)
+          : companyMetrics,
+    })),
   setCompanyMetricsLoading: (companyMetricsLoading) => set({ companyMetricsLoading }),
 
   setActiveProject: (project) =>
@@ -131,7 +137,13 @@ export const useProjectStore = create<ProjectStoreState>()((set) => ({
       activeProjectId: project ? project.id : null,
     }),
 
-  setProjectMetrics: (projectMetrics) => set({ projectMetrics }),
+  setProjectMetrics: (projectMetrics) =>
+    set((state) => ({
+      projectMetrics:
+        typeof projectMetrics === "function"
+          ? (projectMetrics as (prev: ProjectMetrics | null) => ProjectMetrics | null)(state.projectMetrics)
+          : projectMetrics,
+    })),
   setProjectCredentials: (projectCredentials) => set({ projectCredentials }),
   setProjectLoading: (projectLoading) => set({ projectLoading }),
   setActiveTab: (activeTab) => set({ activeTab }),

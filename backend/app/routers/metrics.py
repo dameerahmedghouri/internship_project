@@ -197,6 +197,8 @@ async def get_company_aggregated_metrics(
 
     return {
         "total_webhooks_24h": total_webhooks_24h,
+        "successful_count": success_count_24h,
+        "failed_count": failed_count_24h,
         "success_rate_pct": success_rate_pct,
         "failure_rate_pct": failure_rate_pct,
         "avg_latency_ms": avg_latency_ms,
@@ -353,6 +355,8 @@ async def get_project_specific_metrics(
         "project_name": db_project.name,
         "is_active": db_project.is_active,
         "total_webhooks_24h": total_webhooks_24h,
+        "successful_count": success_count_24h,
+        "failed_count": failed_count_24h,
         "success_rate_pct": success_rate_pct,
         "failure_rate_pct": failure_rate_pct,
         "avg_latency_ms": avg_latency_ms,

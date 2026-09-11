@@ -40,7 +40,8 @@ export default function OverviewTab({ project, onNavigateTab }) {
   };
 
   useEffect(() => {
-    loadData(false);
+    loadData(metrics ? true : false);
+    const pollInterval = setInterval(() => loadData(true), 15000);
 
     let metricsSocket = null;
     let logsSocket = null;
@@ -54,21 +55,35 @@ export default function OverviewTab({ project, onNavigateTab }) {
       const wsUrl = withToken(`${WS_ENDPOINTS.DASHBOARD()}?project_id=${project.id}`, token);
       try {
         metricsSocket = new WebSocket(wsUrl);
-        metricsSocket.onopen = () => { retryCount = 0; };
+        metricsSocket.onopen = () => { retryCount = 0; loadData(true); };
         metricsSocket.onmessage = (event) => {
           try {
             const payload = JSON.parse(event.data);
             if (payload.type === 'DASHBOARD_UPDATE' || payload.total_webhooks_24h !== undefined || payload.total_webhooks !== undefined) {
-              setMetrics((prev) => ({
-                ...(prev || {}),
-                ...payload,
-                total_webhooks_24h: payload.total_webhooks_24h ?? payload.total_webhooks ?? prev?.total_webhooks_24h ?? 0,
-                success_rate_pct: payload.success_rate_pct ?? payload.success_rate ?? prev?.success_rate_pct ?? null,
-                failure_rate_pct: payload.failure_rate_pct ?? payload.failure_rate ?? prev?.failure_rate_pct ?? 0,
-                avg_latency_ms: payload.avg_latency_ms ?? prev?.avg_latency_ms ?? 0,
-                dlq_count: payload.dlq_count ?? payload.total_dlq_count ?? prev?.dlq_count ?? 0,
-                throughput_series: payload.throughput_series ?? prev?.throughput_series ?? [],
-              }));
+              setMetrics((prev) => {
+                const totalWh = payload.total_webhooks_24h ?? payload.total_webhooks ?? prev?.total_webhooks_24h ?? 0;
+                const failed = payload.failed_count ?? prev?.failed_count ?? (totalWh > 0 && payload.failure_rate_pct != null ? Math.round(totalWh * (payload.failure_rate_pct / 100)) : (prev?.failed_count ?? 0));
+                const successful = payload.successful_count ?? payload.success_count ?? prev?.successful_count ?? prev?.success_count ?? (totalWh > 0 && payload.success_rate_pct != null ? Math.round(totalWh * (payload.success_rate_pct / 100)) : (prev?.successful_count ?? 0));
+                const derivedFailureRate = totalWh > 0 ? (payload.failure_rate_pct ?? payload.failure_rate ?? (failed != null ? Math.round((failed / Math.max(totalWh, 1)) * 10000) / 100 : (prev?.failure_rate_pct ?? 0))) : (prev?.failure_rate_pct ?? 0);
+                const derivedSuccessRate = payload.success_rate_pct ?? payload.success_rate ?? prev?.success_rate_pct ?? null;
+                const dlqCount = payload.dlq_count ?? payload.total_dlq_count ?? prev?.dlq_count ?? 0;
+                const throughputSeries = (Array.isArray(payload.throughput_series) && payload.throughput_series.length > 0)
+                  ? payload.throughput_series
+                  : (prev?.throughput_series || []);
+
+                return {
+                  ...(prev || {}),
+                  ...payload,
+                  total_webhooks_24h: totalWh,
+                  successful_count:   successful,
+                  failed_count:       failed,
+                  success_rate_pct:   derivedSuccessRate,
+                  failure_rate_pct:   derivedFailureRate,
+                  avg_latency_ms:     payload.avg_latency_ms ?? prev?.avg_latency_ms ?? 0,
+                  dlq_count:          dlqCount,
+                  throughput_series:  throughputSeries,
+                };
+              });
             }
           } catch (err) {
             console.warn('Project metrics WS parse error:', err);
@@ -117,11 +132,12 @@ export default function OverviewTab({ project, onNavigateTab }) {
     connectLogsSocket();
 
     return () => {
+      clearInterval(pollInterval);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (metricsSocket) metricsSocket.close();
       if (logsSocket) logsSocket.close();
     };
-  }, [project?.id, user]);
+  }, [project?.id, user?.access_token]);
 
   const m = metrics || {
     total_webhooks_24h: 0,
@@ -138,8 +154,8 @@ export default function OverviewTab({ project, onNavigateTab }) {
 
   const totalSent = m.total_webhooks_24h || 0;
   const isColdStart = m.success_rate_pct === null || m.success_rate_pct === undefined;
-  const successfulCount = isColdStart ? 0 : Math.round(totalSent * ((m.success_rate_pct || 0) / 100));
-  const failedCount = Math.round(totalSent * ((m.failure_rate_pct || 0) / 100));
+  const successfulCount = m.successful_count ?? m.success_count ?? (isColdStart ? 0 : Math.round(totalSent * ((m.success_rate_pct || 0) / 100)));
+  const failedCount = m.failed_count ?? Math.round(totalSent * ((m.failure_rate_pct || 0) / 100));
   const pendingCount = m.dlq_count || 0;
   const retryRate = `${(m.failure_rate_pct || 0).toFixed(0)}%`;
 
@@ -171,7 +187,7 @@ export default function OverviewTab({ project, onNavigateTab }) {
     <div className="flex flex-col gap-8 font-sans w-full max-w-7xl mx-auto text-zinc-900 dark:text-zinc-100 pb-8 select-none">
       
       {/* 👑 1. Header */}
-      <div className="border-b border-zinc-200 dark:border-zinc-800 pb-4">
+      <div className="border-b border-[#1f1f23] pb-4">
         <h1 className="text-2xl font-bold text-zinc-900 dark:text-white tracking-tight">
           Webhooks Telemetry & Analytics
         </h1>
@@ -181,75 +197,75 @@ export default function OverviewTab({ project, onNavigateTab }) {
       </div>
 
       {/* 📈 2. Resend-Style Micro Inline Metrics Row */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-6 border-b border-zinc-200 dark:border-zinc-800 pb-8">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 border-b border-[#1f1f23] pb-8">
         
         {/* Metric 1: Total Webhooks */}
-        <div className="space-y-1">
-          <span className="text-[11px] font-semibold text-zinc-400 block uppercase tracking-wider">
-            Total Webhooks Sent
+        <div className="space-y-1 p-4 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-lg">
+          <span className="text-[11px] font-semibold text-zinc-400 block uppercase tracking-wider font-mono">
+            Total Webhooks
           </span>
           <div className="flex items-baseline gap-3">
-            <span className="text-2xl font-bold text-zinc-900 dark:text-white">
+            <span className="text-2xl font-black text-white">
               {totalSent.toLocaleString()}
             </span>
-            <svg className="w-12 h-5 text-indigo-500 shrink-0" fill="none" viewBox="0 0 40 16" stroke="currentColor" strokeWidth="2">
+            <svg className="w-12 h-5 text-emerald-400 shrink-0" fill="none" viewBox="0 0 40 16" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d={getSparklinePath('total')} />
             </svg>
           </div>
         </div>
 
         {/* Metric 2: Successful */}
-        <div className="space-y-1">
-          <span className="text-[11px] font-semibold text-zinc-400 block uppercase tracking-wider">
+        <div className="space-y-1 p-4 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-lg">
+          <span className="text-[11px] font-semibold text-zinc-400 block uppercase tracking-wider font-mono">
             Successful
           </span>
           <div className="flex items-baseline gap-3">
-            <span className="text-2xl font-bold text-zinc-900 dark:text-white">
+            <span className="text-2xl font-black text-emerald-400">
               {isColdStart ? '0' : successfulCount.toLocaleString()}
             </span>
-            <svg className="w-12 h-5 text-emerald-500 shrink-0" fill="none" viewBox="0 0 40 16" stroke="currentColor" strokeWidth="2">
+            <svg className="w-12 h-5 text-emerald-400 shrink-0" fill="none" viewBox="0 0 40 16" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d={getSparklinePath('success')} />
             </svg>
           </div>
         </div>
 
         {/* Metric 3: Failed */}
-        <div className="space-y-1">
-          <span className="text-[11px] font-semibold text-zinc-400 block uppercase tracking-wider">
+        <div className="space-y-1 p-4 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-lg">
+          <span className="text-[11px] font-semibold text-zinc-400 block uppercase tracking-wider font-mono">
             Failed
           </span>
           <div className="flex items-baseline gap-3">
-            <span className="text-2xl font-bold text-zinc-900 dark:text-white">
+            <span className="text-2xl font-black text-rose-400">
               {failedCount}
             </span>
-            <svg className="w-12 h-5 text-rose-500 shrink-0" fill="none" viewBox="0 0 40 16" stroke="currentColor" strokeWidth="2">
+            <svg className="w-12 h-5 text-rose-400 shrink-0" fill="none" viewBox="0 0 40 16" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d={getSparklinePath('failed')} />
             </svg>
           </div>
         </div>
 
         {/* Metric 4: Pending */}
-        <div className="space-y-1">
-          <span className="text-[11px] font-semibold text-zinc-400 block uppercase tracking-wider">
+        <div className="space-y-1 p-4 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-lg">
+          <span className="text-[11px] font-semibold text-zinc-400 block uppercase tracking-wider font-mono">
             Pending
           </span>
           <div className="flex items-baseline gap-3">
-            <span className="text-2xl font-bold text-zinc-900 dark:text-white">
+            <span className="text-2xl font-black text-amber-400">
               {pendingCount}
             </span>
-            <svg className="w-12 h-5 text-amber-500 shrink-0" fill="none" viewBox="0 0 40 16" stroke="currentColor" strokeWidth="2">
+            <svg className="w-12 h-5 text-amber-400 shrink-0" fill="none" viewBox="0 0 40 16" stroke="currentColor" strokeWidth="2">
               <path strokeLinecap="round" strokeLinejoin="round" d={getSparklinePath('failed')} />
             </svg>
           </div>
         </div>
 
         {/* Metric 5: Retry Rate */}
-        <div className="space-y-1">
-          <span className="text-[11px] font-semibold text-zinc-400 block uppercase tracking-wider">
+        <div className="space-y-1 p-4 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-lg">
+          <span className="text-[11px] font-semibold text-zinc-400 block uppercase tracking-wider font-mono">
             Retry Rate
           </span>
           <div className="flex items-baseline gap-3">
-            <span className="text-2xl font-bold text-zinc-900 dark:text-white">
+            <span className="text-2xl font-black text-white">
               {retryRate}
             </span>
             <svg className="w-12 h-5 text-rose-400 shrink-0" fill="none" viewBox="0 0 40 16" stroke="currentColor" strokeWidth="2">
@@ -261,33 +277,34 @@ export default function OverviewTab({ project, onNavigateTab }) {
       </div>
 
       {/* 📊 3. Main Dashboard Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         
         {/* Left Column (7 Cols): Hourly Activity Stacked Bar Chart */}
-        <div className="lg:col-span-7 flex flex-col gap-4">
+        <div className="lg:col-span-7 flex flex-col gap-4 p-5 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-lg">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-zinc-900 dark:text-white">
-              Hourly Activity
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <Activity className="h-4 w-4 text-emerald-400" />
+              Hourly Activity (24h)
             </h2>
           </div>
 
-          <div className="relative h-60 w-full pt-8 pb-6 border-b border-zinc-200 dark:border-zinc-800 flex items-end justify-between gap-1.5 px-2">
+          <div className="relative h-60 w-full pt-8 pb-6 border-b border-[#1f1f23] flex items-end justify-between gap-1.5 px-2">
             
             {/* Interactive Tooltip Card */}
             {hoveredBar !== null && series[hoveredBar] && (
               <div 
-                className="absolute top-0 z-30 transform -translate-x-1/2 rounded-xl border border-zinc-200 bg-white/95 dark:border-zinc-800 dark:bg-zinc-900/95 p-3 shadow-xl backdrop-blur text-xs space-y-1.5 min-w-[140px] pointer-events-none transition-all duration-150"
+                className="absolute top-0 z-30 transform -translate-x-1/2 rounded-xl border border-[#1f1f23] bg-[#18181b] p-3 shadow-xl backdrop-blur text-xs space-y-1.5 min-w-[140px] pointer-events-none transition-all duration-150"
                 style={{ left: `${((hoveredBar + 0.5) / series.length) * 100}%` }}
               >
-                <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 font-semibold">
+                <div className="flex items-center justify-between text-emerald-400 font-semibold">
                   <span className="flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" />
                     Successful
                   </span>
                   <span>{series[hoveredBar].success || 0}</span>
                 </div>
 
-                <div className="flex items-center justify-between text-rose-600 dark:text-rose-400 font-semibold">
+                <div className="flex items-center justify-between text-rose-400 font-semibold">
                   <span className="flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-rose-500" />
                     Failed
@@ -295,7 +312,7 @@ export default function OverviewTab({ project, onNavigateTab }) {
                   <span>{series[hoveredBar].failed || 0}</span>
                 </div>
 
-                <div className="text-[10px] text-zinc-400 border-t border-zinc-100 dark:border-zinc-800 pt-1 mt-1 text-center font-mono">
+                <div className="text-[10px] text-zinc-400 border-t border-[#1f1f23] pt-1 mt-1 text-center font-mono">
                   {series[hoveredBar].label || `Bucket ${hoveredBar}`}
                 </div>
               </div>
@@ -329,7 +346,7 @@ export default function OverviewTab({ project, onNavigateTab }) {
                     )}
                     {/* Successful segment (bottom) */}
                     <div 
-                      className="w-full bg-emerald-500/80 group-hover:bg-emerald-500 transition" 
+                      className="w-full bg-emerald-500/80 group-hover:bg-emerald-400 transition" 
                       style={{ height: `${successRatio}%` }} 
                     />
                   </div>
@@ -349,25 +366,26 @@ export default function OverviewTab({ project, onNavigateTab }) {
         </div>
 
         {/* Right Column (5 Cols): Recent Queue Table */}
-        <div className="lg:col-span-5 flex flex-col gap-4">
+        <div className="lg:col-span-5 flex flex-col gap-4 p-5 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-lg">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-zinc-900 dark:text-white">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <Layers className="h-4 w-4 text-emerald-400" />
               Recent Queue
             </h2>
             {onNavigateTab && (
               <button
                 type="button"
                 onClick={() => onNavigateTab('logs')}
-                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                className="text-xs font-semibold text-emerald-400 hover:underline"
               >
-                View all logs
+                View all logs →
               </button>
             )}
           </div>
 
           <div className="flex flex-col gap-2.5">
             {recentLogs.length === 0 ? (
-              <div className="p-8 text-center text-xs text-zinc-400 border border-dashed border-zinc-200 dark:border-zinc-800 rounded-xl">
+              <div className="p-8 text-center text-xs text-zinc-400 border border-dashed border-[#1f1f23] rounded-xl">
                 No recent webhooks queued for this project.
               </div>
             ) : (
@@ -382,17 +400,17 @@ export default function OverviewTab({ project, onNavigateTab }) {
                 return (
                   <div 
                     key={log.id || i} 
-                    className="flex items-center justify-between py-2 border-b border-zinc-100 dark:border-zinc-800/60 text-xs font-mono"
+                    className="flex items-center justify-between py-2 border-b border-[#1f1f23] text-xs font-mono"
                   >
                     <div className="flex items-center gap-3 truncate">
                       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${
                         isSuccess 
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' 
-                          : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                          ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' 
+                          : 'bg-rose-500/15 text-rose-400 border border-rose-500/20'
                       }`}>
                         {status}
                       </span>
-                      <span className="text-zinc-800 dark:text-zinc-200 font-sans font-medium truncate">
+                      <span className="text-zinc-200 font-sans font-medium truncate">
                         {eventName}
                       </span>
                     </div>
@@ -410,39 +428,40 @@ export default function OverviewTab({ project, onNavigateTab }) {
       </div>
 
       {/* ⚡ 4. Latency Percentiles + Setup Summary */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8 border-t border-zinc-200 dark:border-zinc-800 pt-8">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t border-[#1f1f23] pt-8">
         
         {/* Latency Percentiles */}
-        <div className="space-y-4">
-          <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+        <div className="space-y-4 p-5 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-lg">
+          <h3 className="text-sm font-bold text-white flex items-center gap-2">
+            <Clock className="h-4 w-4 text-emerald-400" />
             Latency Percentiles
           </h3>
 
           <div className="grid grid-cols-4 gap-4">
             <div>
-              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block">P50</span>
-              <span className="text-base font-bold text-zinc-900 dark:text-white mt-1 block">
+              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block font-mono">P50</span>
+              <span className="text-base font-black text-white mt-1 block">
                 {m.p50_latency_ms || 0.0} <span className="text-xs font-normal text-zinc-400">ms</span>
               </span>
             </div>
 
             <div>
-              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block">P90</span>
-              <span className="text-base font-bold text-zinc-900 dark:text-white mt-1 block">
+              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block font-mono">P90</span>
+              <span className="text-base font-black text-white mt-1 block">
                 {m.p90_latency_ms || 0.0} <span className="text-xs font-normal text-zinc-400">ms</span>
               </span>
             </div>
 
             <div>
-              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block">P95</span>
-              <span className="text-base font-bold text-zinc-900 dark:text-white mt-1 block">
+              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block font-mono">P95</span>
+              <span className="text-base font-black text-white mt-1 block">
                 {m.p95_latency_ms || 0.0} <span className="text-xs font-normal text-zinc-400">ms</span>
               </span>
             </div>
 
             <div>
-              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block">P99</span>
-              <span className="text-base font-bold text-zinc-900 dark:text-white mt-1 block">
+              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block font-mono">P99</span>
+              <span className="text-base font-black text-white mt-1 block">
                 {m.p99_latency_ms || 0.0} <span className="text-xs font-normal text-zinc-400">ms</span>
               </span>
             </div>
@@ -450,22 +469,23 @@ export default function OverviewTab({ project, onNavigateTab }) {
         </div>
 
         {/* Setup Summary */}
-        <div className="space-y-4">
-          <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+        <div className="space-y-4 p-5 rounded-2xl bg-[#121214] border border-[#1f1f23] shadow-lg">
+          <h3 className="text-sm font-bold text-white flex items-center gap-2">
+            <Activity className="h-4 w-4 text-emerald-400" />
             Setup Summary
           </h3>
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block">Total Webhooks Sent</span>
-              <span className="text-base font-bold text-zinc-900 dark:text-white mt-1 block">
+              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block font-mono">Total Webhooks Sent</span>
+              <span className="text-base font-black text-white mt-1 block">
                 {totalSent.toLocaleString()}
               </span>
             </div>
 
             <div>
-              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block">Events Subscribed</span>
-              <span className="text-base font-bold text-zinc-900 dark:text-white mt-1 block">
+              <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block font-mono">Events Subscribed</span>
+              <span className="text-base font-black text-white mt-1 block">
                 {project?.event_configs?.length || 0}
               </span>
             </div>

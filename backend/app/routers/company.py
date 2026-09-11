@@ -14,6 +14,33 @@ from  app.services.dependencies import get_current_company
 
 router = APIRouter(prefix="/company", tags=["Company Profile"])
 
+@router.put("/profile")
+async def update_company_profile(
+    payload: dict,
+    current_company: Company = Depends(get_current_company),
+    db: AsyncSession = Depends(get_db)
+):
+    """Update company profile details such as name."""
+    try:
+        new_name = payload.get("companyName") or payload.get("name")
+        if new_name and new_name.strip():
+            current_company.name = new_name.strip()
+            await db.commit()
+            await db.refresh(current_company)
+        
+        return {
+            "status": "success",
+            "message": "Company profile updated successfully.",
+            "company": {
+                "id": current_company.id,
+                "name": current_company.name,
+                "email": current_company.email,
+            }
+        }
+    except Exception as e:
+        await db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
 # 🟡 1. DEACTIVATE (Soft Delete) — Sirf account temporarily band karna
 @router.post("/deactivate", response_model=CompanyDeleteResponse)
 async def deactivate_account(

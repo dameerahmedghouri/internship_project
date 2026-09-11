@@ -57,23 +57,23 @@ export const withToken = (url: string, token: string | null | undefined): string
   return `${url}${sep}token=${encodeURIComponent(token)}`;
 };
 
-// Theme Colors (Dark-Modern)
+// Theme Colors (Obsidian Dark System)
 export const THEME = {
   colors: {
-    primary: "#10b981", // Emerald-500
+    primary: "#10b981", // Subtle Emerald
     secondary: "#6366f1", // Indigo-500
-    background: "#020617", // Slate-950
-    surface: "#18181b", // Zinc-900
-    surfaceLight: "#27272a", // Zinc-800
+    background: "#09090b", // Pure Obsidian Black Canvas
+    surface: "#121214", // Sleek Matte Charcoal Card
+    surfaceLight: "#1f1f23", // Subtle Crisp Border
     text: {
-      primary: "#f4f4f5", // Zinc-50
-      secondary: "#a1a1aa", // Zinc-400
-      muted: "#71717a", // Zinc-500
+      primary: "#ffffff",
+      secondary: "#e4e4e7",
+      muted: "#a1a1aa",
     },
-    error: "#ef4444", // Red-500
-    warning: "#f59e0b", // Amber-500
-    success: "#10b981", // Emerald-500
-    info: "#3b82f6", // Blue-500
+    error: "#ef4444",
+    warning: "#f59e0b",
+    success: "#10b981",
+    info: "#38bdf8",
   },
   radius: {
     xs: "0.25rem",

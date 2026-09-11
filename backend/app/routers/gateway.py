@@ -49,47 +49,71 @@ async def _persist_gateway_log(log_payload: dict) -> None:
     try:
         async for db_session in get_db():
             event_id = log_payload.get("event_id")
+            event_config_id = log_payload.get("event_config_id")
+            if not event_config_id and log_payload.get("project_id") and log_payload.get("event_type"):
+                try:
+                    ec_res = await db_session.execute(
+                        select(EventConfig.id).where(
+                            EventConfig.project_id == log_payload["project_id"],
+                            EventConfig.event_type == log_payload["event_type"]
+                        )
+                    )
+                    found_ec_id = ec_res.scalars().first()
+                    if found_ec_id:
+                        event_config_id = found_ec_id
+                except Exception:
+                    pass
+
             if event_id:
                 existing_event = await db_session.get(WebhookEvent, event_id)
                 if existing_event is None:
                     existing_event = WebhookEvent(
                         event_id=event_id,
                         project_id=log_payload.get("project_id"),
-                        event_config_id=log_payload.get("event_config_id"),
+                        event_config_id=event_config_id,
                         event_type=log_payload.get("event_type", "webhook.received"),
                         target_url=log_payload.get("forwarding_target_url"),
                         payload=log_payload.get("request_payload") or log_payload.get("payload") or {},
                         metadata_json={
                             "source": "gateway",
                             "status": log_payload.get("status", "PENDING"),
-                            "incoming_headers": log_payload.get("incoming_headers"),
+                            "incoming_headers": log_payload.get("incoming_headers") or log_payload.get("headers"),
                             "request_payload": log_payload.get("request_payload") or log_payload.get("payload"),
                         },
                     )
                     db_session.add(existing_event)
                 else:
                     existing_event.project_id = log_payload.get("project_id")
-                    existing_event.event_config_id = log_payload.get("event_config_id")
+                    existing_event.event_config_id = event_config_id
                     existing_event.event_type = log_payload.get("event_type", "webhook.received")
                     existing_event.target_url = log_payload.get("forwarding_target_url")
                     existing_event.payload = log_payload.get("request_payload") or log_payload.get("payload") or {}
                     existing_event.metadata_json = {
                         "source": "gateway",
                         "status": log_payload.get("status", "PENDING"),
-                        "incoming_headers": log_payload.get("incoming_headers"),
+                        "incoming_headers": log_payload.get("incoming_headers") or log_payload.get("headers"),
                         "request_payload": log_payload.get("request_payload") or log_payload.get("payload"),
                     }
 
+            raw_status = str(log_payload.get("status", "PENDING")).upper()
+            status_enum = WebhookStatus.PENDING
+            if raw_status in WebhookStatus.__members__:
+                status_enum = WebhookStatus[raw_status]
+            elif "FAIL" in raw_status or "REJECT" in raw_status:
+                status_enum = WebhookStatus.FAILED
+            elif "SUCCESS" in raw_status or "ACCEPT" in raw_status:
+                status_enum = WebhookStatus.SUCCESS
+
             entry = WebhookLog(
                 event_id=event_id,
-                event_config_id=log_payload.get("event_config_id"),
-                status=WebhookStatus[log_payload.get("status", "PENDING")],
+                event_config_id=event_config_id,
+                status=status_enum,
                 attempt_number=log_payload.get("attempt_number", 1),
-                response_code=log_payload.get("response_code"),
+                response_code=log_payload.get("response_code") or (200 if status_enum == WebhookStatus.SUCCESS else (400 if status_enum == WebhookStatus.FAILED else None)),
                 error_message=log_payload.get("error_message"),
                 processing_duration_ms=log_payload.get("processing_duration_ms"),
                 source_ip=log_payload.get("source_ip"),
-                http_method=log_payload.get("http_method"),
+                http_method=log_payload.get("http_method") or "POST",
             )
             db_session.add(entry)
             await db_session.commit()
@@ -188,7 +212,13 @@ async def incoming_webhook_receiver(
 
         try:
             payload_json = json.loads(body_bytes.decode("utf-8"))
-            incoming_event_type = payload_json.get("event")
+            incoming_event_type = (
+                payload_json.get("event") or 
+                payload_json.get("event_type") or 
+                payload_json.get("type") or 
+                request.headers.get("x-eds-event") or 
+                request.headers.get("x-event")
+            )
         except Exception:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload")
 
@@ -374,6 +404,7 @@ async def test_webhook_receiver(
         "headers": [
             (b"x-api-key", (api_key or "").encode("utf-8")),
             (b"x-hub-signature", signature.encode("utf-8")),
+            (b"x-eds-event", (test_req.event_type or "").encode("utf-8")),
             (b"content-type", b"application/json"),
         ],
         "client": ("127.0.0.1", 12345),

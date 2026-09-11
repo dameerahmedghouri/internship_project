@@ -27,6 +27,7 @@ from app.services.pubsub_service import (
     project_metrics_channel,
     dlq_channel,
     publish_dlq_event,
+    publish_log_event,
     publish_metrics_snapshot,
 )
 from app.utils.security import JWTManager
@@ -95,7 +96,12 @@ def _serialize_log_entry(log: WebhookLog) -> dict:
         elif status_name == "SUCCESS":
             effective_code = 200
 
+    is_dlq = getattr(log, "is_dlq_retry", False)
+    delivery_src = "DLQ_RETRY" if is_dlq else "DIRECT"
+    event_id_str = getattr(log, "event_id", None) or (event_obj.id if event_obj else None)
+
     metadata = {
+        "event_id": event_id_str,
         "event_type": event_type,
         "status": status_name,
         "response_code": effective_code,
@@ -104,6 +110,8 @@ def _serialize_log_entry(log: WebhookLog) -> dict:
         "source_ip": log.source_ip or "127.0.0.1",
         "processing_duration_ms": log.processing_duration_ms,
         "target_url": target_url,
+        "is_dlq_retry": is_dlq,
+        "delivery_source": delivery_src,
         "incoming_headers": incoming_headers,
         "request_payload": event_payload,
         "response_data": {
@@ -122,11 +130,15 @@ def _serialize_log_entry(log: WebhookLog) -> dict:
 
     return {
         "id": f"log-{log.id}",
+        "db_id": log.id,
+        "event_id": event_id_str,
         "timestamp": timestamp_dt.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3] + "Z" if timestamp_dt else "",
         "created_at": timestamp_dt.isoformat() if timestamp_dt else None,
         "level": level,
         "message": (event_payload.get("message") if isinstance(event_payload, dict) else None) or (event_payload.get("event") if isinstance(event_payload, dict) else None) or f"Webhook event '{event_type}'",
         "source": "gateway",
+        "delivery_source": delivery_src,
+        "is_dlq_retry": is_dlq,
         "status": status_name,
         "status_code": effective_code,
         "response_code": effective_code,
@@ -134,6 +146,7 @@ def _serialize_log_entry(log: WebhookLog) -> dict:
         "http_method": log.http_method or "POST",
         "target_url": target_url,
         "path": target_url,
+        "attempt_number": log.attempt_number,
         "attempt": log.attempt_number,
         "processing_duration_ms": log.processing_duration_ms,
         "source_ip": log.source_ip or "127.0.0.1",
@@ -189,13 +202,17 @@ async def list_project_logs(
     event_config_result = await db.execute(select(EventConfig.id).where(EventConfig.project_id == project_id))
     event_config_ids = [row[0] for row in event_config_result.fetchall()]
 
-    if not event_config_ids:
-        return []
+    from sqlalchemy import or_
+
+    event_filter = [WebhookEvent.project_id == project_id]
+    if event_config_ids:
+        event_filter.append(WebhookLog.event_config_id.in_(event_config_ids))
 
     query = (
         select(WebhookLog)
         .options(selectinload(WebhookLog.event))
-        .where(WebhookLog.event_config_id.in_(event_config_ids))
+        .join(WebhookEvent, WebhookLog.event_id == WebhookEvent.event_id, isouter=True)
+        .where(or_(*event_filter))
     )
 
     if status_code:
@@ -357,22 +374,28 @@ async def websocket_logs(websocket: WebSocket, project_id: str):
             return
 
         # ── 3. Send initial snapshot (last 25 logs) ──────────────────────────
+        from sqlalchemy import or_
         ec_result = await db_session.execute(select(EventConfig.id).where(EventConfig.project_id == pid))
         ec_ids = [row[0] for row in ec_result.fetchall()]
+
+        event_filter = [WebhookEvent.project_id == pid]
         if ec_ids:
-            logs_result = await db_session.execute(
-                select(WebhookLog)
-                .options(selectinload(WebhookLog.event))
-                .where(WebhookLog.event_config_id.in_(ec_ids))
-                .order_by(WebhookLog.created_at.desc())
-                .limit(25)
-            )
-            recent_logs = logs_result.scalars().all()
-            for log in reversed(recent_logs):
-                try:
-                    await websocket.send_json(_serialize_log_entry(log))
-                except Exception:
-                    return
+            event_filter.append(WebhookLog.event_config_id.in_(ec_ids))
+
+        logs_result = await db_session.execute(
+            select(WebhookLog)
+            .options(selectinload(WebhookLog.event))
+            .join(WebhookEvent, WebhookLog.event_id == WebhookEvent.event_id, isouter=True)
+            .where(or_(*event_filter))
+            .order_by(WebhookLog.created_at.desc())
+            .limit(25)
+        )
+        recent_logs = logs_result.scalars().all()
+        for log in reversed(recent_logs):
+            try:
+                await websocket.send_json(_serialize_log_entry(log))
+            except Exception:
+                return
         break
 
     # ── 4. Subscribe to Redis Pub/Sub — zero polling ─────────────────────────
@@ -614,24 +637,42 @@ async def websocket_dashboard_stream(websocket: WebSocket):
             metrics = await metrics_service.get_or_hydrate_metrics(auth_company_id, db_session, project_id=target_project_id)
             break
 
+        # Calculate derived rates for frontend normalization
+        _total_wh = metrics["total_webhooks"]
+        _failed = metrics["failed_count"]
+        _success_rate = metrics["success_rate"]  # can be None
+        _failure_rate_pct = (
+            round((_failed / max(_total_wh, 1)) * 100, 2) if _total_wh > 0 else 0.0
+        )
+
         snapshot = {
             "type": "DASHBOARD_UPDATE",
             "project_id": target_project_id,
+            # WS-style short names (existing)
             "total_projects": len(projects),
             "active_projects": active_projects,
             "total_event_routes": total_routes,
-            "total_webhooks": metrics["total_webhooks"],
+            "total_webhooks": _total_wh,
             "throughput_rpm": metrics["throughput_rpm"],
             "throughput_rps": metrics["throughput_rps"],
             "success_count": metrics["success_count"],
-            "failed_count": metrics["failed_count"],
-            "success_rate": metrics["success_rate"],
+            "failed_count": _failed,
+            "success_rate": _success_rate,
             "avg_latency_ms": metrics["avg_latency_ms"],
             "dlq_count": company_dlq_count,
             "main_queue_count": pending_count,
             "redis_status": redis_status,
             "redis_latency_ms": redis_latency_ms,
             "rabbitmq_status": rabbitmq_status,
+            # REST-style normalized names (added for frontend compatibility)
+            "total_webhooks_24h": _total_wh,
+            "successful_count": metrics["success_count"],
+            "failed_count": _failed,
+            "success_rate_pct": _success_rate,
+            "failure_rate_pct": _failure_rate_pct,
+            "active_projects_count": active_projects,
+            "total_projects_count": len(projects),
+            "total_dlq_count": company_dlq_count,
         }
         await websocket.send_json(jsonable_encoder(snapshot))
     except Exception as snap_exc:
@@ -945,40 +986,6 @@ async def replay_dlq_logs(
 
     replayed_count = result.get("replayed_count", 0)
     if replayed_count > 0:
-        for item in replayed_items:
-            try:
-                prev_attempt = int(item.get("attempt_number") or 5)
-                evt_id = item.get("event_id")
-                p_id = item.get("project_id")
-                ec_res = await db.execute(
-                    select(EventConfig.id)
-                    .join(Project, Project.id == EventConfig.project_id)
-                    .where(Project.id == p_id)
-                    .limit(1)
-                ) if p_id else None
-                ec_id = None
-                if ec_res:
-                    ec_row = ec_res.scalars().first()
-                    ec_id = ec_row if ec_row else None
-
-                audit_log = WebhookLog(
-                    event_id=evt_id,
-                    event_config_id=ec_id,
-                    status=WebhookStatus.PENDING,
-                    attempt_number=prev_attempt + 1,
-                    response_code=None,
-                    error_message="DLQ Replay — re-queued for delivery",
-                    http_method="POST",
-                )
-                db.add(audit_log)
-            except Exception as audit_err:
-                logger.warning("Failed to write DLQ replay audit log: %s", audit_err)
-        if replayed_items:
-            try:
-                await db.commit()
-            except Exception:
-                await db.rollback()
-
         await publish_dlq_event(company_id, "REMOVED", None)
         try:
             snapshot = await metrics_service.get_or_hydrate_metrics(company_id, db, project_id=target_project_id)
@@ -989,6 +996,8 @@ async def replay_dlq_logs(
     return {
         "status": "replayed",
         "replayed_count": replayed_count,
+        "remaining_count": result.get("remaining_count", 0),
+        "is_partial_batch": result.get("is_partial_batch", False),
         "replayed_ids": result.get("replayed_ids", []),
     }
 

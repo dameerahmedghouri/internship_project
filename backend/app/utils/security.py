@@ -255,8 +255,9 @@ class WebhookSecurity:
             if secret_key and secret_key.strip().startswith("-----BEGIN"):
                 # Asymmetric RSA signing path (returns base64)
                 try:
+                    formatted_key = secret_key.replace("\\n", "\n")
                     private_key = serialization.load_pem_private_key(
-                        secret_key.encode("utf-8"),
+                        formatted_key.encode("utf-8"),
                         password=None,
                     )
                 except Exception:

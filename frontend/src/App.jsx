@@ -12,8 +12,6 @@ import LogsPage from './pages/LogsPage';
 import DLQPage from './pages/DLQPage';
 import AccountBlocked from './components/Auth/AccountBlocked';
 
-import SandboxPage from './pages/SandboxPage';
-
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
 
@@ -63,9 +61,7 @@ function AppRoutes() {
       <Route path="/dashboard/projects/:projectId" element={<ProtectedRoute><ProjectDetailPage /></ProtectedRoute>} />
       <Route path="/projects/:projectId/logs" element={<ProtectedRoute><LogsPage /></ProtectedRoute>} />
 
-      {/* ⚡ 4. Gateway Simulator, Logs, DLQ & Settings */}
-      <Route path="/simulate" element={<ProtectedRoute><SandboxPage /></ProtectedRoute>} />
-      <Route path="/sandbox" element={<Navigate to="/simulate" replace />} />
+      {/* ⚡ 4. Logs (Project scoped), DLQ & Settings */}
       <Route path="/logs" element={<ProtectedRoute><LogsPage /></ProtectedRoute>} />
       <Route path="/dlq" element={<ProtectedRoute><DLQPage /></ProtectedRoute>} />
       <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />

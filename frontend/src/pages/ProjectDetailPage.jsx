@@ -184,22 +184,22 @@ export default function ProjectDetailPage() {
 
   return (
     <ProtectedLayout>
-      <div className="flex flex-col bg-white dark:bg-zinc-950/90 min-h-full text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800/80 rounded-3xl shadow-sm overflow-hidden backdrop-blur-xl transition-colors font-sans w-full">
+      <div className="flex flex-col bg-[#09090b] min-h-full text-zinc-100 border border-[#1f1f23] rounded-2xl shadow-xl overflow-hidden font-sans w-full">
         
         {/* Workspace Top Header */}
-        <div className="px-6 lg:px-8 py-5 border-b border-zinc-200 dark:border-zinc-800/80 bg-zinc-50/50 dark:bg-zinc-900/50 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="px-6 lg:px-8 py-4 border-b border-[#1f1f23] bg-[#0c0c0e] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <div className="flex items-center gap-3">
-              <h1 className="text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-white">
+              <h1 className="text-xl font-bold tracking-tight text-white">
                 {activeProject.name}
               </h1>
-              <span className="font-mono text-xs px-2.5 py-0.5 rounded-full border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 text-emerald-500 font-bold">
+              <span className="font-mono text-xs px-2.5 py-0.5 rounded-full border border-[#1f1f23] bg-[#121214] text-zinc-300 font-medium">
                 Node #{activeProject.id}
               </span>
-              <span className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full border ${
-                activeProject.is_active ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20' : 'bg-zinc-200 text-zinc-600 border-zinc-300 dark:bg-zinc-800 dark:text-zinc-400 dark:border-zinc-700'
+              <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full border ${
+                activeProject.is_active ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-[#121214] text-zinc-400 border-[#1f1f23]'
               }`}>
-                <span className={`h-2 w-2 rounded-full ${activeProject.is_active ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-400'}`} />
+                <span className={`h-2 w-2 rounded-full ${activeProject.is_active ? 'bg-emerald-500' : 'bg-zinc-500'}`} />
                 {activeProject.is_active ? 'Active' : 'Paused'}
               </span>
             </div>
@@ -208,17 +208,17 @@ export default function ProjectDetailPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setActiveTab('settings')}
-              className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-4 py-2 text-xs font-extrabold text-emerald-700 dark:text-emerald-300 transition shadow-sm active:scale-95 shrink-0"
+              onClick={() => setActiveTab('settings-credentials')}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#1f1f23] bg-[#121214] hover:bg-[#18181b] px-4 py-2 text-xs font-medium text-zinc-200 transition shadow-sm active:scale-95 shrink-0"
             >
-              <KeyRound className="h-4 w-4" />
+              <KeyRound className="h-4 w-4 text-zinc-400" />
               <span>Settings & Keys</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('simulator')}
-              className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-extrabold text-zinc-950 transition shadow-md active:scale-95 shrink-0"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#10b981] hover:bg-[#059669] px-4 py-2 text-xs font-bold text-black transition shadow-sm active:scale-95 shrink-0"
             >
               <Zap className="h-4 w-4 fill-current" />
               <span>Simulate Webhook</span>
@@ -228,11 +228,11 @@ export default function ProjectDetailPage() {
 
         {/* Toast Feedback */}
         {feedback.message && (
-          <div className={`mx-6 mt-4 rounded-2xl p-4 text-xs font-semibold flex items-center justify-between border ${
+          <div className={`mx-6 mt-4 rounded-xl p-3.5 text-xs font-medium flex items-center justify-between border ${
             feedback.type === 'error' ? 'bg-rose-500/10 text-rose-300 border-rose-500/30' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
           }`}>
             <div className="flex items-center gap-2">
-              {feedback.type === 'error' ? <AlertTriangle className="h-4 w-4 text-rose-500" /> : <CheckCircle2 className="h-4 w-4 text-emerald-500" />}
+              {feedback.type === 'error' ? <AlertTriangle className="h-4 w-4 text-rose-400" /> : <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
               <span>{feedback.message}</span>
             </div>
             <button type="button" onClick={() => setFeedback({ type: '', message: '' })} className="hover:opacity-75">
@@ -252,7 +252,7 @@ export default function ProjectDetailPage() {
           )}
 
           {resolvedActiveTab === 'simulator' && (
-            <SimulatorTab project={activeProject} />
+            <SimulatorTab project={activeProject} onNavigateTab={setActiveTab} />
           )}
 
           {resolvedActiveTab === 'logs' && (

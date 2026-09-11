@@ -381,13 +381,13 @@ export default function EventConfigTab({ project, onRefresh }) {
       )}
 
       {/* Header Bar */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800/80 dark:bg-zinc-900/80 backdrop-blur-md">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[#1f1f23] bg-[#121214] p-6 shadow-xl">
         <div>
-          <h2 className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
-            <Sliders className="h-5 w-5 text-emerald-500" />
+          <h2 className="text-lg font-bold tracking-tight text-white flex items-center gap-2">
+            <Sliders className="h-5 w-5 text-emerald-400" />
             Configured Webhook Events Directory ({eventConfigs.length})
           </h2>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+          <p className="text-xs text-zinc-400 mt-0.5">
             Click any event row below to open its dedicated configuration page & payload schema inspector
           </p>
         </div>
@@ -395,7 +395,7 @@ export default function EventConfigTab({ project, onRefresh }) {
         <button
           type="button"
           onClick={handleOpenAddModal}
-          className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white shadow-md transition active:scale-95 shrink-0"
+          className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-medium text-white shadow-sm transition active:scale-95 shrink-0"
         >
           <Plus className="h-4 w-4" />
           <span>Add New Event Rule</span>
@@ -403,11 +403,11 @@ export default function EventConfigTab({ project, onRefresh }) {
       </div>
 
       {/* 🚀 Clean Line-by-Line Stacked Event List (Clickable row to open event detail page!) */}
-      <div className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800/80 dark:bg-[#0c0e17]/90 backdrop-blur-md">
+      <div className="rounded-2xl border border-[#1f1f23] bg-[#121214] p-6 shadow-xl">
         {eventConfigs.length === 0 ? (
           <div className="flex h-48 flex-col items-center justify-center text-center text-xs text-zinc-400">
             <Sliders className="h-8 w-8 text-zinc-400 mb-2" />
-            <p className="font-semibold text-zinc-700 dark:text-zinc-300">No webhook events configured yet</p>
+            <p className="font-semibold text-zinc-300">No webhook events configured yet</p>
             <p className="text-zinc-500 mt-1">Click 'Add New Event Rule' above to create your first event hook.</p>
           </div>
         ) : (
@@ -426,21 +426,21 @@ export default function EventConfigTab({ project, onRefresh }) {
                 <div
                   key={config.id || config.event_type}
                   onClick={() => handleOpenEditModal(config)}
-                  className="group relative flex items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-zinc-50/50 p-4 shadow-sm backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-950/60 hover:border-emerald-500/50 hover:bg-zinc-100/80 dark:hover:bg-zinc-900/80 transition-all duration-150 cursor-pointer"
+                  className="group relative flex items-center justify-between gap-4 rounded-xl border border-[#1f1f23] bg-[#09090b] p-4 shadow-sm hover:border-zinc-700 hover:bg-[#18181b] transition-all duration-150 cursor-pointer"
                 >
                   {/* Left: Event Type Name & Active Status ONLY */}
                   <div className="flex items-center gap-3.5">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-extrabold text-xs shrink-0">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10 text-emerald-400 font-extrabold text-xs shrink-0">
                       ⚡
                     </div>
                     <div className="flex items-center gap-3">
-                      <span className="font-mono text-sm font-extrabold text-zinc-900 dark:text-white group-hover:text-emerald-500 transition">
+                      <span className="font-mono text-sm font-semibold text-white group-hover:text-emerald-400 transition">
                         {config.event_type}
                       </span>
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-medium ${
                         config.is_active ?? true
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                          : 'bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
+                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                          : 'bg-zinc-800 text-zinc-400'
                       }`}>
                         {config.is_active ?? true ? 'Active' : 'Disabled'}
                       </span>
@@ -454,8 +454,8 @@ export default function EventConfigTab({ project, onRefresh }) {
                       onClick={(e) => handleToggleEvent(e, config)}
                       className={`inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                         config.is_active ?? true
-                          ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 hover:bg-amber-500/20'
-                          : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
+                          ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20 hover:bg-amber-500/20'
+                          : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
                       }`}
                     >
                       {config.is_active ?? true ? 'Disable' : 'Enable'}

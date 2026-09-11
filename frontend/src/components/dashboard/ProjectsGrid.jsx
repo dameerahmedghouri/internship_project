@@ -83,36 +83,36 @@ export default function ProjectsGrid({ projects = [], onRefresh, onCreateClick }
   };
 
   return (
-    <div className="flex flex-col gap-6 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800/80 dark:bg-zinc-900/80 backdrop-blur-md font-sans transition-colors w-full select-none">
+    <div className="flex flex-col gap-6 rounded-2xl border border-[#1f1f23] bg-[#121214] p-6 shadow-lg font-sans transition-colors w-full select-none">
       
       {/* 🚀 Header & Search controls */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-zinc-100 dark:border-zinc-800/80 pb-4">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-[#1f1f23] pb-4">
         <div>
-          <h2 className="text-lg font-extrabold text-zinc-900 dark:text-white tracking-tight flex items-center gap-2">
-            <Database className="h-5 w-5 text-emerald-500" />
+          <h2 className="text-lg font-extrabold text-white tracking-tight flex items-center gap-2">
+            <Database className="h-5 w-5 text-emerald-400" />
             Company Projects Directory ({projects.length})
           </h2>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+          <p className="text-xs text-zinc-400 mt-0.5">
             Manage company projects & inspect metric performance
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           <div className="relative flex-1 sm:w-64">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-zinc-400" />
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
             <input
               type="text"
               placeholder="Search projects..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2 pl-9 pr-4 text-xs text-zinc-900 placeholder-zinc-400 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:placeholder-zinc-500 transition"
+              className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] py-2 pl-9 pr-4 text-xs text-white placeholder-zinc-500 outline-none focus:border-[#10b981] transition"
             />
           </div>
 
           <button
             type="button"
             onClick={onCreateClick}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-bold text-white shadow-md transition active:scale-95 shrink-0"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#10b981] hover:bg-[#059669] px-4 py-2 text-xs font-bold text-black shadow-md transition active:scale-95 shrink-0"
           >
             <Plus className="h-4 w-4" />
             <span>New Project</span>
@@ -123,7 +123,7 @@ export default function ProjectsGrid({ projects = [], onRefresh, onCreateClick }
       {/* 📊 Sort Filter Pills Toolbar */}
       <div className="flex items-center justify-between flex-wrap gap-2 text-xs">
         <div className="flex items-center gap-1.5 text-zinc-400 font-semibold">
-          <ArrowUpDown size={14} className="text-indigo-400" />
+          <ArrowUpDown size={14} className="text-[#10b981]" />
           <span>Sort By:</span>
         </div>
 
@@ -141,14 +141,12 @@ export default function ProjectsGrid({ projects = [], onRefresh, onCreateClick }
                 key={st.id}
                 type="button"
                 onClick={() => handleSortChange(st.id)}
-                className={`rounded-lg px-3 py-1.5 font-semibold text-xs transition border ${
+                className={`rounded-xl px-3 py-1.5 font-semibold text-xs transition border ${
                   isActive
                     ? st.id === 'dlq' || st.id === 'failure'
-                      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/40 shadow-sm'
-                      : st.id === 'latency'
-                      ? 'bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border-cyan-500/40 shadow-sm'
-                      : 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                    : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 border-zinc-200 dark:border-zinc-800'
+                      ? 'bg-rose-500/15 text-rose-400 border-rose-500/40 shadow-sm'
+                      : 'bg-[#1a1a1d] text-emerald-400 border-[#2b2b30] shadow-sm'
+                    : 'bg-[#121214] text-zinc-400 hover:bg-[#1a1a1d] hover:text-white border-[#1f1f23]'
                 }`}
               >
                 {st.label}
@@ -158,12 +156,12 @@ export default function ProjectsGrid({ projects = [], onRefresh, onCreateClick }
         </div>
       </div>
 
-      {/* 🚀 Stacked Vertical List (One above another) */}
+      {/* 🚀 Stacked Vertical List */}
       {sortedAndFilteredProjects.length === 0 ? (
-        <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 p-8 text-center">
-          <Layers className="h-8 w-8 text-zinc-400 mb-2" />
-          <p className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">No projects found</p>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Get started by creating your first project.</p>
+        <div className="flex h-48 flex-col items-center justify-center rounded-2xl border border-dashed border-[#1f1f23] p-8 text-center bg-[#121214]">
+          <Layers className="h-8 w-8 text-zinc-500 mb-2" />
+          <p className="text-sm font-semibold text-zinc-300">No projects found</p>
+          <p className="text-xs text-zinc-500 mt-1">Get started by creating your first project.</p>
         </div>
       ) : (
         <div className="flex flex-col gap-3.5 w-full">
@@ -171,63 +169,63 @@ export default function ProjectsGrid({ projects = [], onRefresh, onCreateClick }
             <div
               key={project.id}
               onClick={(e) => handleOpenWorkspace(e, project.id)}
-              className={`group relative flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-xl border p-4 shadow-sm backdrop-blur-md transition-all duration-200 cursor-pointer ${
+              className={`group relative flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-2xl border p-4 backdrop-blur-md transition-all duration-200 cursor-pointer ${
                 (currentSort === 'failure' || currentSort === 'dlq') && (project.failure_rate_pct > 10 || project.dlq_count > 0)
-                  ? 'border-rose-500/50 bg-rose-500/5 hover:bg-rose-500/10 dark:bg-rose-950/20'
-                  : 'border-zinc-200 bg-zinc-50/50 hover:border-indigo-500/50 hover:bg-zinc-100/80 dark:border-zinc-800/80 dark:bg-zinc-950/60 dark:hover:bg-zinc-900/80'
+                  ? 'border-rose-500/50 bg-rose-500/10 hover:bg-rose-500/15'
+                  : 'border-[#1f1f23] bg-[#121214] hover:border-[#2b2b30] hover:bg-[#18181b]'
               }`}
             >
               {/* Left Column: Project Icon & Details */}
               <div className="flex items-center gap-3.5 min-w-[240px]">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-500/20 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-extrabold text-xs shrink-0">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 font-extrabold text-xs shrink-0">
                   {project.name.substring(0, 2).toUpperCase()}
                 </div>
                 <div className="truncate">
                   <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold text-zinc-900 dark:text-white group-hover:text-indigo-500 transition truncate">
+                    <h3 className="text-sm font-bold text-white group-hover:text-emerald-400 transition truncate">
                       {project.name}
                     </h3>
                     <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                       project.is_active !== false
-                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                        : 'bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
+                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20'
+                        : 'bg-zinc-800 text-zinc-400'
                     }`}>
                       {project.is_active !== false ? 'Active' : 'Paused'}
                     </span>
                   </div>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5 max-w-sm">
+                  <p className="text-xs text-zinc-400 truncate mt-0.5 max-w-sm">
                     {project.description || 'Active webhook ingress workspace'}
                   </p>
                 </div>
               </div>
 
               {/* Middle Column: Full Telemetry Metrics Strip */}
-              <div className="grid grid-cols-4 gap-4 md:gap-6 text-xs font-mono py-2 md:py-0 border-y md:border-y-0 md:border-x border-zinc-200 dark:border-zinc-800/80 md:px-6">
+              <div className="grid grid-cols-4 gap-4 md:gap-6 text-xs font-mono py-2 md:py-0 border-y md:border-y-0 md:border-x border-[#1f1f23] md:px-6">
                 <div>
-                  <span className="text-zinc-400 block text-[10px] uppercase tracking-wider font-sans">Total</span>
-                  <span className="font-bold text-zinc-900 dark:text-white text-sm">{project.total_webhooks}</span>
+                  <span className="text-zinc-500 block text-[10px] uppercase tracking-wider font-sans">Total</span>
+                  <span className="font-bold text-white text-sm">{project.total_webhooks}</span>
                 </div>
 
                 <div>
-                  <span className="text-zinc-400 block text-[10px] uppercase tracking-wider font-sans">Success</span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400 text-sm">{project.success_rate_pct}%</span>
+                  <span className="text-zinc-500 block text-[10px] uppercase tracking-wider font-sans">Success</span>
+                  <span className="font-bold text-emerald-400 text-sm">{project.success_rate_pct}%</span>
                 </div>
 
                 <div>
-                  <span className="text-zinc-400 block text-[10px] uppercase tracking-wider font-sans">Failure / DLQ</span>
-                  <span className={`font-bold text-sm ${project.failure_rate_pct > 10 || project.dlq_count > 0 ? 'text-rose-600 dark:text-rose-400 font-extrabold' : 'text-rose-500'}`}>
+                  <span className="text-zinc-500 block text-[10px] uppercase tracking-wider font-sans">Failure / DLQ</span>
+                  <span className={`font-bold text-sm ${project.failure_rate_pct > 10 || project.dlq_count > 0 ? 'text-rose-400 font-extrabold' : 'text-rose-400'}`}>
                     {project.failure_rate_pct}% ({project.dlq_count} DLQ)
                   </span>
                 </div>
 
                 <div>
-                  <span className="text-zinc-400 block text-[10px] uppercase tracking-wider font-sans">Latency</span>
-                  <span className="font-bold text-cyan-600 dark:text-cyan-400 text-sm">{project.avg_latency_ms}ms</span>
+                  <span className="text-zinc-500 block text-[10px] uppercase tracking-wider font-sans">Latency</span>
+                  <span className="font-bold text-cyan-400 text-sm">{project.avg_latency_ms}ms</span>
                 </div>
               </div>
 
               {/* Right Column: Enter Action */}
-              <div className="flex items-center justify-end gap-2 text-xs font-semibold text-zinc-500 group-hover:text-indigo-500 transition shrink-0">
+              <div className="flex items-center justify-end gap-2 text-xs font-semibold text-zinc-400 group-hover:text-emerald-400 transition shrink-0">
                 <span className="hidden sm:inline">Workspace</span>
                 <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
               </div>

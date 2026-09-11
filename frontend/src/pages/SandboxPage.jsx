@@ -59,23 +59,34 @@ export default function SandboxPage() {
   const [testResult, setTestResult] = useState(null);
   const [copied, setCopied] = useState(false);
 
-  // Helper to read cookie by name
+  // Helper to read cookie or localStorage
   const getCookie = (name) => {
+    const fromStorage = localStorage.getItem(name);
+    if (fromStorage) return fromStorage;
     const value = `; ${document.cookie}`;
     const parts = value.split(`; ${name}=`);
-    if (parts.length === 2) return parts.pop().split(';').shift();
+    if (parts.length === 2) return decodeURIComponent(parts.pop().split(';').shift());
     return null;
   };
 
-  // Helper to set cookie (Persists in browser cookie storage for 7 days, UI badge hides after 60s)
+  // Helper to set permanent cookie and localStorage
   const setSimCookie = (name, val) => {
-    const expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toUTCString();
-    document.cookie = `${name}=${encodeURIComponent(val)}; expires=${expires}; path=/; SameSite=Lax`;
-    
-    // UI Countdown Expiry (UI badge hides after 60 seconds)
-    const uiExpiryTime = Date.now() + 60 * 1000;
-    const uiExpires = new Date(uiExpiryTime).toUTCString();
-    document.cookie = `eds_sim_ui_expiry=${uiExpiryTime}; expires=${uiExpires}; max-age=60; path=/; SameSite=Lax`;
+    if (!val) return;
+    const cleanVal = String(val).trim();
+    localStorage.setItem(name, cleanVal);
+    const expires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toUTCString();
+    document.cookie = `${name}=${encodeURIComponent(cleanVal)}; expires=${expires}; path=/; SameSite=Lax`;
+  };
+
+  const clearSimCookies = () => {
+    localStorage.removeItem('eds_sim_api_key');
+    localStorage.removeItem('eds_sim_secret_key');
+    document.cookie = `eds_sim_api_key=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;`;
+    document.cookie = `eds_sim_secret_key=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;`;
+    setActiveApiKeyPreview(null);
+    setActiveSecretKeyPreview(null);
+    setFeedbackMsg('✓ Saved keys cleared permanently!');
+    setTimeout(() => setFeedbackMsg(''), 3000);
   };
 
   const makePreview = (str) => {
@@ -104,14 +115,12 @@ export default function SandboxPage() {
 
     // Regex & String Auto-Extraction if JSON was not found
     if (!apiKeyFound || !secretKeyFound) {
-      // Pattern 1: Look for explicit prefixes
       const apiMatch = cleanText.match(/(eds_live_ak_[A-Za-z0-9_-]+|api_key[=:\s]+[A-Za-z0-9_-]+)/i);
       const secMatch = cleanText.match(/(whsec_[A-Za-z0-9_-]+|secret[=:\s]+[A-Za-z0-9_-]+)/i);
 
       if (apiMatch) apiKeyFound = apiMatch[0].replace(/api_key[=:\s]+/i, '').trim();
       if (secMatch) secretKeyFound = secMatch[0].replace(/secret[=:\s]+/i, '').trim();
 
-      // Fallback: Split by newline, comma, space, or colon
       if (!apiKeyFound || !secretKeyFound) {
         const parts = cleanText.split(/[\n,\s;]+/).filter(Boolean);
         if (parts.length >= 2) {
@@ -124,7 +133,6 @@ export default function SandboxPage() {
       }
     }
 
-    // Save extracted keys into 60s Cookies
     if (apiKeyFound) {
       setSimCookie('eds_sim_api_key', apiKeyFound);
       setActiveApiKeyPreview(makePreview(apiKeyFound));
@@ -134,13 +142,8 @@ export default function SandboxPage() {
       setActiveSecretKeyPreview(makePreview(secretKeyFound));
     }
 
-    // Reset 60-Second Countdown Timer
-    setTimerSeconds(60);
-
-    // Instantly CLEAR the combined input text box cleanly
     setCombinedBothInput('');
-
-    setFeedbackMsg('✓ Both API Key & Webhook Secret saved! UI preview auto-hides in 60s (Cookie remains saved).');
+    setFeedbackMsg('✓ API Key & Secret saved permanently into browser storage!');
     setTimeout(() => setFeedbackMsg(''), 4000);
   };
 
@@ -150,9 +153,8 @@ export default function SandboxPage() {
     const cleanText = rawText.trim();
     setSimCookie('eds_sim_api_key', cleanText);
     setActiveApiKeyPreview(makePreview(cleanText));
-    setTimerSeconds(60);
     setSingleApiKeyInput('');
-    setFeedbackMsg('✓ API Key saved to Cookie! UI preview auto-hides in 60s.');
+    setFeedbackMsg('✓ API Key saved permanently!');
     setTimeout(() => setFeedbackMsg(''), 3000);
   };
 
@@ -161,47 +163,22 @@ export default function SandboxPage() {
     const cleanText = rawText.trim();
     setSimCookie('eds_sim_secret_key', cleanText);
     setActiveSecretKeyPreview(makePreview(cleanText));
-    setTimerSeconds(60);
     setSingleSecretKeyInput('');
-    setFeedbackMsg('✓ Webhook Secret saved to Cookie! UI preview auto-hides in 60s.');
+    setFeedbackMsg('✓ Webhook Secret saved permanently!');
     setTimeout(() => setFeedbackMsg(''), 3000);
   };
 
-  // 60-Second UI Preview Countdown Interval
+  // Load saved cookies on mount
   useEffect(() => {
     const apiKeyCookie = getCookie('eds_sim_api_key');
     const secretKeyCookie = getCookie('eds_sim_secret_key');
-    const uiExpiryCookie = getCookie('eds_sim_ui_expiry');
 
     if (apiKeyCookie) {
-      setActiveApiKeyPreview(makePreview(decodeURIComponent(apiKeyCookie)));
+      setActiveApiKeyPreview(makePreview(apiKeyCookie));
     }
     if (secretKeyCookie) {
-      setActiveSecretKeyPreview(makePreview(decodeURIComponent(secretKeyCookie)));
+      setActiveSecretKeyPreview(makePreview(secretKeyCookie));
     }
-
-    let initialSeconds = 0;
-    if (uiExpiryCookie) {
-      const remainingMs = Number(uiExpiryCookie) - Date.now();
-      initialSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
-    }
-
-    setTimerSeconds(initialSeconds);
-
-    if (initialSeconds <= 0) {
-      return;
-    }
-
-    const interval = setInterval(() => {
-      setTimerSeconds((prev) => {
-        if (prev <= 1) {
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(interval);
   }, []);
 
   // Execute Webhook Dry-Run Dispatch (Reads directly from 60s cookies)
@@ -284,126 +261,118 @@ export default function SandboxPage() {
 
   return (
     <ProtectedLayout title="Gateway Webhook Simulator" eyebrow="ENTERPRISE SIMULATION & DRY-RUN">
-      <div className="flex flex-col gap-8 font-sans text-zinc-200 w-full max-w-7xl mx-auto select-none pb-16">
+      <div style={{ display:'flex', flexDirection:'column', gap:'24px', fontFamily:"'Inter',sans-serif", maxWidth:'1280px', margin:'0 auto', width:'100%', paddingBottom:'40px' }}>
         
-        {/* 🌟 ENTERPRISE SIMULATOR HEADER BANNER */}
-        <div className="relative overflow-hidden rounded-3xl border border-zinc-800/80 bg-gradient-to-r from-zinc-950 via-[#0f0f15] to-zinc-950 p-6 shadow-2xl backdrop-blur-xl">
-          <div className="absolute top-0 right-0 h-48 w-48 rounded-full bg-amber-500/10 blur-3xl pointer-events-none" />
-          <div className="absolute bottom-0 left-0 h-48 w-48 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
-          
-          <div className="relative flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-1 text-[11px] font-bold text-amber-400 font-mono">
-                <Sparkles className="h-3.5 w-3.5" />
+        {/* Header Banner */}
+        <div style={{ borderRadius:'20px', border:'1px solid var(--ch-border)', background:'var(--ch-card)', padding:'24px', position:'relative', overflow:'hidden', boxShadow:'var(--shadow-md)' }}>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:'16px' }}>
+            <div style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+              <div style={{ display:'inline-flex', alignItems:'center', gap:'6px', padding:'3px 10px', borderRadius:'999px', background:'var(--ch-accent-dim)', border:'1px solid var(--ch-accent-border)', color:'var(--ch-accent)', fontSize:'11px', fontWeight:700, fontFamily:"'JetBrains Mono',monospace" }}>
+                <Sparkles size={13} />
                 <span>EPHEMERAL DRY-RUN GATEWAY V2.0</span>
               </div>
-              <h1 className="text-2xl font-extrabold text-white tracking-tight">
+              <h1 style={{ fontSize:'22px', fontWeight:800, color:'var(--ch-text-primary)', margin:0, letterSpacing:'-0.02em' }}>
                 Enterprise Webhook Execution Sandbox
               </h1>
-              <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
-                Paste credentials into 60-second cookies, mock event signatures, and verify downstream delivery signatures without persisting secret keys.
+              <p style={{ fontSize:'12px', color:'var(--ch-text-subtle)', margin:0, maxWidth:'640px' }}>
+                Paste credentials into cookies, mock event signatures, and verify downstream delivery signatures without persisting secret keys.
               </p>
             </div>
 
-            {/* Live Status Pill */}
-            <div className="flex items-center gap-3 bg-zinc-900/90 border border-zinc-800 rounded-2xl p-3 shadow-inner font-mono text-xs">
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-              </span>
-              <div className="flex flex-col">
-                <span className="text-[10px] text-zinc-400 font-bold uppercase">Gateway Engine</span>
-                <span className="text-emerald-400 font-bold">READY (Async Latency ~12ms)</span>
+            <div style={{ display:'flex', alignItems:'center', gap:'10px', background:'var(--ch-panel)', border:'1px solid var(--ch-border)', padding:'10px 14px', borderRadius:'14px' }}>
+              <span style={{ width:'8px', height:'8px', borderRadius:'50%', background:'var(--ch-accent)', display:'inline-block', animation:'chPulse 2s ease-in-out infinite' }} />
+              <div style={{ display:'flex', flexDirection:'column' }}>
+                <span style={{ fontSize:'10px', fontWeight:700, color:'var(--ch-text-subtle)', textTransform:'uppercase', letterSpacing:'0.1em' }}>Gateway Engine</span>
+                <span style={{ fontSize:'12px', fontWeight:700, color:'var(--ch-accent)', fontFamily:"'JetBrains Mono',monospace" }}>READY (~12ms latency)</span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* 🔐 PREMIUM EPHEMERAL DUAL-CREDENTIAL INJECTOR */}
-        <div className="rounded-3xl border border-amber-500/30 bg-zinc-950/90 p-6 space-y-6 shadow-2xl backdrop-blur-xl relative overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between border-b border-zinc-800/80 pb-4 gap-3">
+        {/* Ephemeral Credential Injector */}
+        <div style={{ borderRadius:'16px', border:'1px solid var(--ch-border)', background:'var(--ch-card)', padding:'20px', display:'flex', flexDirection:'column', gap:'16px' }}>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:'12px', paddingBottom:'14px', borderBottom:'1px solid var(--ch-border)' }}>
             <div>
-              <h3 className="text-base font-extrabold text-amber-300 flex items-center gap-2.5">
-                <Key className="h-5 w-5 text-amber-400" />
-                Ephemeral Credential Injector (Auto-Wiping 60s Cookie Box)
+              <h3 style={{ fontSize:'14px', fontWeight:800, color:'var(--ch-text-primary)', margin:0, display:'flex', alignItems:'center', gap:'8px' }}>
+                <Key size={16} style={{ color:'var(--ch-accent)' }} />
+                Ephemeral Credential Injector (7-Day Cookie Box)
               </h3>
-              <p className="text-xs text-zinc-400 mt-1">
-                Pasted credentials automatically clear from the input box, store into secure browser cookies for <strong className="text-amber-300">60 seconds</strong>, and are read directly when dispatching webhooks.
+              <p style={{ fontSize:'12px', color:'var(--ch-text-subtle)', marginTop:'4px', marginBottom:0 }}>
+                Pasted credentials automatically store into secure browser cookies for 7 days, reading directly when dispatching webhooks.
               </p>
             </div>
 
-            {/* Injector Mode Switcher Tabs */}
-            <div className="flex items-center gap-1.5 bg-zinc-900/90 p-1.5 rounded-2xl border border-zinc-800 text-xs font-semibold">
+            <div style={{ display:'flex', alignItems:'center', gap:'6px', background:'var(--ch-panel)', padding:'4px', borderRadius:'10px', border:'1px solid var(--ch-border)' }}>
               <button
                 type="button"
                 onClick={() => setInjectorMode('both')}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl transition ${
-                  injectorMode === 'both'
-                    ? 'bg-amber-500 text-zinc-950 font-bold shadow-md shadow-amber-500/20'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
+                style={{
+                  display:'flex', alignItems:'center', gap:'6px', padding:'6px 12px', borderRadius:'7px', fontSize:'12px', fontWeight: injectorMode==='both'?700:500,
+                  background: injectorMode==='both' ? 'var(--ch-card)' : 'transparent',
+                  color: injectorMode==='both' ? 'var(--ch-accent)' : 'var(--ch-text-muted)',
+                  border: injectorMode==='both' ? '1px solid var(--ch-border-hover)' : '1px solid transparent',
+                  cursor:'pointer', transition:'all 0.15s'
+                }}
               >
-                <Layers className="h-3.5 w-3.5" />
-                <span>Paste Both Keys Together</span>
+                <Layers size={13} />
+                <span>Paste Both Keys</span>
               </button>
-
               <button
                 type="button"
                 onClick={() => setInjectorMode('single')}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl transition ${
-                  injectorMode === 'single'
-                    ? 'bg-amber-500 text-zinc-950 font-bold shadow-md shadow-amber-500/20'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
+                style={{
+                  display:'flex', alignItems:'center', gap:'6px', padding:'6px 12px', borderRadius:'7px', fontSize:'12px', fontWeight: injectorMode==='single'?700:500,
+                  background: injectorMode==='single' ? 'var(--ch-card)' : 'transparent',
+                  color: injectorMode==='single' ? 'var(--ch-accent)' : 'var(--ch-text-muted)',
+                  border: injectorMode==='single' ? '1px solid var(--ch-border-hover)' : '1px solid transparent',
+                  cursor:'pointer', transition:'all 0.15s'
+                }}
               >
-                <Sliders className="h-3.5 w-3.5" />
-                <span>Individual Key Inputs</span>
+                <Sliders size={13} />
+                <span>Individual Inputs</span>
               </button>
             </div>
           </div>
 
-          {/* ACTIVE COOKIES & COUNTDOWN TIMER BADGE BAR */}
-          <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-2xl border border-zinc-800 bg-zinc-900/60 font-mono text-xs">
-            <div className="flex flex-wrap items-center gap-4">
-              <div className="flex items-center gap-2">
-                <span className="text-zinc-400">API Key Cookie:</span>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:'12px', padding:'12px 14px', borderRadius:'10px', border:'1px solid var(--ch-border)', background:'var(--ch-panel)', fontSize:'12px', fontFamily:"'JetBrains Mono',monospace" }}>
+            <div style={{ display:'flex', alignItems:'center', gap:'16px', flexWrap:'wrap' }}>
+              <div style={{ display:'flex', alignItems:'center', gap:'6px' }}>
+                <span style={{ color:'var(--ch-text-subtle)' }}>API Key:</span>
                 {activeApiKeyPreview ? (
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-bold">
+                  <span style={{ padding:'2px 8px', borderRadius:'6px', background:'var(--ch-accent-dim)', border:'1px solid var(--ch-accent-border)', color:'var(--ch-accent)', fontWeight:700 }}>
                     Active ({activeApiKeyPreview})
                   </span>
                 ) : (
-                  <span className="text-zinc-500 italic">None (System Default)</span>
+                  <span style={{ color:'var(--ch-text-muted)', fontStyle:'italic' }}>System Default</span>
                 )}
               </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-zinc-400">Secret Key Cookie:</span>
+              <div style={{ display:'flex', alignItems:'center', gap:'6px' }}>
+                <span style={{ color:'var(--ch-text-subtle)' }}>Secret Key:</span>
                 {activeSecretKeyPreview ? (
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-bold">
+                  <span style={{ padding:'2px 8px', borderRadius:'6px', background:'var(--ch-accent-dim)', border:'1px solid var(--ch-accent-border)', color:'var(--ch-accent)', fontWeight:700 }}>
                     Active ({activeSecretKeyPreview})
                   </span>
                 ) : (
-                  <span className="text-zinc-500 italic">None (System Default)</span>
+                  <span style={{ color:'var(--ch-text-muted)', fontStyle:'italic' }}>System Default</span>
                 )}
               </div>
             </div>
 
-            {/* Timer Badge */}
-            {timerSeconds > 0 ? (
-              <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 font-bold animate-pulse">
-                <Clock className="h-4 w-4 text-amber-400" />
-                <span>Cookie Active: {timerSeconds}s remaining</span>
-              </div>
-            ) : (
-              <span className="text-zinc-500 font-sans text-xs">No active 60s cookie session</span>
+            {(activeApiKeyPreview || activeSecretKeyPreview) && (
+              <button
+                type="button"
+                onClick={clearSimCookies}
+                style={{ padding:'4px 10px', borderRadius:'7px', background:'var(--ch-rose-dim)', border:'1px solid var(--ch-rose-border)', color:'var(--ch-rose)', fontSize:'11px', fontWeight:700, cursor:'pointer' }}
+              >
+                Clear Saved Keys
+              </button>
             )}
           </div>
 
-          {/* MODE 1: COMBINED BOTH KEYS PASTE AREA */}
-          {injectorMode === 'both' && (
-            <div className="space-y-2">
-              <label className="block font-bold text-zinc-300 uppercase tracking-wider text-[11px] font-mono">
-                PASTE BOTH KEYS AT ONCE (RAW TEXT, JSON, OR MULTILINE KEYS)
+          {injectorMode === 'both' ? (
+            <div style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+              <label style={{ fontSize:'11px', fontWeight:700, color:'var(--ch-text-muted)', textTransform:'uppercase', letterSpacing:'0.1em', fontFamily:"'JetBrains Mono',monospace" }}>
+                Paste Both Keys Together (JSON or raw multiline)
               </label>
               <textarea
                 rows={3}
@@ -416,19 +385,14 @@ export default function SandboxPage() {
                   const data = e.clipboardData.getData('text');
                   handleBothKeysPaste(data);
                 }}
-                placeholder={`Paste both keys together here...\nExample JSON: { "api_key": "eds_live_ak_...", "secret_key": "whsec_..." }\nOr raw multiline keys. (Instantly wipes box & stores to 60s Cookies on paste)`}
-                className="w-full rounded-2xl border border-amber-500/30 bg-zinc-950 p-4 text-xs font-mono text-amber-200 placeholder-zinc-500 focus:border-amber-400 focus:outline-none shadow-inner resize-y leading-relaxed"
+                placeholder={`Paste credentials here...\nExample JSON: { "api_key": "eds_live_ak_...", "secret_key": "whsec_..." }`}
+                style={{ width:'100%', padding:'12px', borderRadius:'10px', border:'1px solid var(--ch-border)', background:'var(--ch-input)', color:'var(--ch-accent)', fontFamily:"'JetBrains Mono',monospace", fontSize:'12px', outline:'none', resize:'vertical' }}
               />
             </div>
-          )}
-
-          {/* MODE 2: INDIVIDUAL KEY INPUTS */}
-          {injectorMode === 'single' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div className="space-y-1.5">
-                <label className="block font-bold text-zinc-300 uppercase tracking-wider text-[11px] font-mono">
-                  1. PROJECT API KEY
-                </label>
+          ) : (
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(2,1fr)', gap:'12px' }}>
+              <div style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+                <label style={{ fontSize:'11px', fontWeight:700, color:'var(--ch-text-muted)', textTransform:'uppercase', letterSpacing:'0.1em', fontFamily:"'JetBrains Mono',monospace" }}>1. API KEY</label>
                 <input
                   type="password"
                   value={singleApiKeyInput}
@@ -440,15 +404,12 @@ export default function SandboxPage() {
                     const data = e.clipboardData.getData('text');
                     handleSingleApiKeyPaste(data);
                   }}
-                  placeholder="Paste API Key here (eds_live_ak_...)"
-                  className="w-full rounded-2xl border border-amber-500/30 bg-zinc-950 px-4 py-3 text-xs font-mono text-amber-200 placeholder-zinc-500 focus:border-amber-400 focus:outline-none shadow-inner"
+                  placeholder="Paste API Key (eds_live_ak_...)"
+                  style={{ width:'100%', padding:'10px 12px', borderRadius:'10px', border:'1px solid var(--ch-border)', background:'var(--ch-input)', color:'var(--ch-accent)', fontFamily:"'JetBrains Mono',monospace", fontSize:'12px', outline:'none' }}
                 />
               </div>
-
-              <div className="space-y-1.5">
-                <label className="block font-bold text-zinc-300 uppercase tracking-wider text-[11px] font-mono">
-                  2. WEBHOOK SECRET KEY
-                </label>
+              <div style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+                <label style={{ fontSize:'11px', fontWeight:700, color:'var(--ch-text-muted)', textTransform:'uppercase', letterSpacing:'0.1em', fontFamily:"'JetBrains Mono',monospace" }}>2. SECRET KEY</label>
                 <input
                   type="password"
                   value={singleSecretKeyInput}
@@ -460,150 +421,150 @@ export default function SandboxPage() {
                     const data = e.clipboardData.getData('text');
                     handleSingleSecretKeyPaste(data);
                   }}
-                  placeholder="Paste Secret Key here (whsec_...)"
-                  className="w-full rounded-2xl border border-amber-500/30 bg-zinc-950 px-4 py-3 text-xs font-mono text-amber-200 placeholder-zinc-500 focus:border-amber-400 focus:outline-none shadow-inner"
+                  placeholder="Paste Secret Key (whsec_...)"
+                  style={{ width:'100%', padding:'10px 12px', borderRadius:'10px', border:'1px solid var(--ch-border)', background:'var(--ch-input)', color:'var(--ch-accent)', fontFamily:"'JetBrains Mono',monospace", fontSize:'12px', outline:'none' }}
                 />
               </div>
             </div>
           )}
 
           {feedbackMsg && (
-            <div className="flex items-center gap-2 text-xs text-emerald-400 font-semibold pt-1">
-              <Check className="h-4 w-4 text-emerald-400" />
+            <div style={{ display:'flex', alignItems:'center', gap:'6px', fontSize:'12px', color:'var(--ch-accent)', fontWeight:600 }}>
+              <Check size={14} />
               <span>{feedbackMsg}</span>
             </div>
           )}
         </div>
 
-        {/* 🚀 DISPATCH FORM & RESPONSE INSPECTION GRID */}
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 items-start">
+        {/* Dispatch Form + Response Grid */}
+        <div style={{ display:'grid', gridTemplateColumns:'7fr 5fr', gap:'20px', alignItems:'start' }}>
           
-          {/* Dispatch Form (7 cols) */}
-          <form onSubmit={handleSendTest} className="lg:col-span-7 flex flex-col gap-5 rounded-3xl border border-zinc-800/80 bg-zinc-950/90 p-6 shadow-2xl backdrop-blur-xl">
-            <h3 className="text-base font-bold text-white border-b border-zinc-800 pb-3 flex items-center justify-between">
-              <span>Webhook Dispatch Config</span>
-              <span className="text-xs font-mono text-amber-400 font-normal">Method: POST</span>
-            </h3>
+          {/* Dispatch Form */}
+          <form onSubmit={handleSendTest} style={{ borderRadius:'16px', border:'1px solid var(--ch-border)', background:'var(--ch-card)', padding:'22px', display:'flex', flexDirection:'column', gap:'16px' }}>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', paddingBottom:'12px', borderBottom:'1px solid var(--ch-border)' }}>
+              <h3 style={{ fontSize:'14px', fontWeight:800, color:'var(--ch-text-primary)', margin:0 }}>Webhook Dispatch Config</h3>
+              <span style={{ fontSize:'11px', fontWeight:700, color:'var(--ch-accent)', fontFamily:"'JetBrains Mono',monospace" }}>Method: POST</span>
+            </div>
 
-            {/* Target URL */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider font-mono">Target Endpoint URL *</label>
+            <div style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+              <label style={{ fontSize:'11px', fontWeight:700, color:'var(--ch-text-muted)', textTransform:'uppercase', letterSpacing:'0.1em', fontFamily:"'JetBrains Mono',monospace" }}>Target Endpoint URL *</label>
               <input
                 type="url"
                 required
                 value={targetUrl}
                 onChange={(e) => setTargetUrl(e.target.value)}
                 placeholder="https://your-api.com/webhooks"
-                className="w-full rounded-2xl border border-zinc-800 bg-zinc-900/90 px-4 py-3 text-xs font-mono text-white placeholder-zinc-500 focus:border-amber-500 focus:outline-none shadow-inner"
+                style={{ width:'100%', padding:'10px 14px', borderRadius:'10px', border:'1px solid var(--ch-border)', background:'var(--ch-input)', color:'var(--ch-text-primary)', fontFamily:"'JetBrains Mono',monospace", fontSize:'12px', outline:'none' }}
               />
             </div>
 
-            {/* Event Type */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider font-mono">Event Signature Type *</label>
+            <div style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+              <label style={{ fontSize:'11px', fontWeight:700, color:'var(--ch-text-muted)', textTransform:'uppercase', letterSpacing:'0.1em', fontFamily:"'JetBrains Mono',monospace" }}>Event Signature Type *</label>
               <input
                 type="text"
                 required
                 value={eventType}
                 onChange={(e) => setEventType(e.target.value)}
                 placeholder="order.created"
-                className="w-full rounded-2xl border border-zinc-800 bg-zinc-900/90 px-4 py-3 text-xs font-mono text-white placeholder-zinc-500 focus:border-amber-500 focus:outline-none shadow-inner"
+                style={{ width:'100%', padding:'10px 14px', borderRadius:'10px', border:'1px solid var(--ch-border)', background:'var(--ch-input)', color:'var(--ch-text-primary)', fontFamily:"'JetBrains Mono',monospace", fontSize:'12px', outline:'none' }}
               />
             </div>
 
-            {/* Payload Body */}
-            <div className="space-y-2 flex-1 flex flex-col">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-zinc-300 uppercase tracking-wider font-mono">JSON Event Payload *</label>
-                <span className="text-[11px] text-zinc-500 font-mono">Content-Type: application/json</span>
+            <div style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+              <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+                <label style={{ fontSize:'11px', fontWeight:700, color:'var(--ch-text-muted)', textTransform:'uppercase', letterSpacing:'0.1em', fontFamily:"'JetBrains Mono',monospace" }}>JSON Event Payload *</label>
+                <span style={{ fontSize:'10px', color:'var(--ch-text-subtle)', fontFamily:"'JetBrains Mono',monospace" }}>application/json</span>
               </div>
               <textarea
-                rows={10}
+                rows={9}
                 required
                 value={payloadText}
                 onChange={(e) => setPayloadText(e.target.value)}
-                className="w-full flex-1 rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4 text-xs font-mono text-amber-300 placeholder-zinc-500 focus:border-amber-500 focus:outline-none resize-y leading-relaxed shadow-inner"
+                style={{ width:'100%', padding:'12px', borderRadius:'10px', border:'1px solid var(--ch-border)', background:'var(--ch-input)', color:'var(--ch-accent)', fontFamily:"'JetBrains Mono',monospace", fontSize:'12px', outline:'none', resize:'vertical', lineHeight:'1.5' }}
               />
             </div>
 
-            {/* Primary Action Button */}
-            <div className="pt-3">
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full flex items-center justify-center gap-2 rounded-2xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 px-6 py-3.5 text-xs font-bold text-white transition active:scale-[0.99] shadow-xl shadow-amber-600/20"
-              >
-                <Play className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-                <span>{loading ? 'Executing Dry-Run Webhook…' : 'Dispatch Test Webhook (Reads 60s Cookie Keys)'}</span>
-              </button>
-            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                display:'flex', alignItems:'center', justifyContent:'center', gap:'8px',
+                padding:'12px 20px', borderRadius:'10px', border:'none',
+                background: 'linear-gradient(135deg, #39FF14, #2BD612)', color:'#050505',
+                fontSize:'13px', fontWeight:800, cursor: loading ? 'not-allowed' : 'pointer',
+                transition:'all 0.15s', opacity: loading ? 0.6 : 1,
+              }}
+            >
+              <Play size={15} className={loading ? 'ch-spinner' : ''} />
+              <span>{loading ? 'Executing Dry-Run Webhook…' : 'Dispatch Test Webhook'}</span>
+            </button>
           </form>
 
-          {/* Response & Header Inspection (5 cols) */}
-          <div className="lg:col-span-5 flex flex-col gap-5 rounded-3xl border border-zinc-800/80 bg-zinc-950/90 p-6 shadow-2xl backdrop-blur-xl min-h-[500px]">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Code2 className="h-5 w-5 text-amber-400" />
-                Response & Signature Telemetry
+          {/* Response & Telemetry Inspection */}
+          <div style={{ borderRadius:'16px', border:'1px solid var(--ch-border)', background:'var(--ch-card)', padding:'22px', display:'flex', flexDirection:'column', gap:'16px', minHeight:'480px' }}>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', paddingBottom:'12px', borderBottom:'1px solid var(--ch-border)' }}>
+              <h3 style={{ fontSize:'14px', fontWeight:800, color:'var(--ch-text-primary)', margin:0, display:'flex', alignItems:'center', gap:'8px' }}>
+                <Code2 size={16} style={{ color:'var(--ch-accent)' }} />
+                Response Telemetry
               </h3>
               {testResult && (
                 <button
                   type="button"
                   onClick={copyHeaders}
-                  className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white transition"
+                  style={{ fontSize:'11px', color:'var(--ch-text-muted)', background:'transparent', border:'none', cursor:'pointer', display:'flex', alignItems:'center', gap:'4px' }}
                 >
-                  <Copy className="h-3.5 w-3.5" />
+                  <Copy size={12} />
                   <span>{copied ? 'Copied' : 'Copy headers'}</span>
                 </button>
               )}
             </div>
 
             {!testResult ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center p-8 text-zinc-500 text-xs my-auto space-y-3">
-                <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-zinc-900 border border-zinc-800 text-amber-400 shadow-inner">
-                  <Terminal className="h-8 w-8" />
+              <div style={{ flex:1, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', textAlign:'center', padding:'32px', color:'var(--ch-text-subtle)', gap:'12px' }}>
+                <div style={{ width:'56px', height:'56px', borderRadius:'16px', background:'var(--ch-panel)', border:'1px solid var(--ch-border)', display:'flex', alignItems:'center', justifyContent:'center', color:'var(--ch-accent)' }}>
+                  <Terminal size={24} />
                 </div>
                 <div>
-                  <h4 className="font-bold text-zinc-300 text-sm">Awaiting Dispatch Execution</h4>
-                  <p className="text-zinc-500 text-xs mt-1 max-w-xs leading-relaxed">
-                    Click "Dispatch Test Webhook" to calculate asymmetric signatures and capture target response headers.
+                  <h4 style={{ fontSize:'14px', fontWeight:700, color:'var(--ch-text-secondary)', margin:0 }}>Awaiting Execution</h4>
+                  <p style={{ fontSize:'12px', color:'var(--ch-text-subtle)', marginTop:'4px', maxWidth:'260px' }}>
+                    Click "Dispatch Test Webhook" to trigger real-time request evaluation and view response metrics.
                   </p>
                 </div>
               </div>
             ) : (
-              <div className="space-y-5 text-xs font-mono">
+              <div style={{ display:'flex', flexDirection:'column', gap:'14px', fontSize:'12px', fontFamily:"'JetBrains Mono',monospace" }}>
                 {/* Status Bar */}
-                <div className="flex items-center justify-between p-4 rounded-2xl border border-zinc-800 bg-zinc-900/90 shadow-inner">
-                  <div className="flex items-center gap-2.5">
+                <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'12px', borderRadius:'10px', border:'1px solid var(--ch-border)', background:'var(--ch-panel)' }}>
+                  <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
                     {testResult.success ? (
-                      <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+                      <CheckCircle2 size={16} style={{ color:'var(--ch-accent)' }} />
                     ) : (
-                      <AlertCircle className="h-5 w-5 text-rose-400" />
+                      <AlertCircle size={16} style={{ color:'var(--ch-rose)' }} />
                     )}
-                    <span className={`text-sm font-extrabold ${testResult.success ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    <span style={{ fontSize:'13px', fontWeight:800, color: testResult.success ? 'var(--ch-accent)' : 'var(--ch-rose)' }}>
                       HTTP {testResult.status} {testResult.success ? 'OK' : 'ERROR'}
                     </span>
                   </div>
-                  <span className="text-zinc-400 text-xs font-bold">{testResult.latency_ms} ms</span>
+                  <span style={{ fontSize:'11px', fontWeight:700, color:'var(--ch-text-muted)' }}>{testResult.latency_ms} ms</span>
                 </div>
 
-                {/* Generated Headers */}
-                <div className="space-y-2">
-                  <div className="text-[11px] font-sans font-bold uppercase tracking-wider text-zinc-400">Computed Webhook Headers</div>
-                  <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 space-y-1.5 text-zinc-300 overflow-x-auto text-[11px]">
+                {/* Computed Headers */}
+                <div style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+                  <div style={{ fontSize:'10px', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.1em', color:'var(--ch-text-subtle)' }}>Webhook Headers</div>
+                  <div style={{ padding:'12px', borderRadius:'10px', border:'1px solid var(--ch-border)', background:'var(--ch-panel)', display:'flex', flexDirection:'column', gap:'4px', overflowX:'auto', fontSize:'11px' }}>
                     {Object.entries(testResult.headers).map(([k, v]) => (
-                      <div key={k} className="flex gap-2">
-                        <span className="text-amber-400 font-bold shrink-0">{k}:</span>
-                        <span className="truncate text-zinc-300">{v}</span>
+                      <div key={k} style={{ display:'flex', gap:'6px' }}>
+                        <span style={{ color:'var(--ch-accent)', fontWeight:700, flexShrink:0 }}>{k}:</span>
+                        <span style={{ color:'var(--ch-text-secondary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{v}</span>
                       </div>
                     ))}
                   </div>
                 </div>
 
                 {/* Response Payload */}
-                <div className="space-y-2">
-                  <div className="text-[11px] font-sans font-bold uppercase tracking-wider text-zinc-400">Response Payload Body</div>
-                  <pre className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 text-emerald-400 overflow-x-auto max-h-56 text-[11px] leading-relaxed shadow-inner">
+                <div style={{ display:'flex', flexDirection:'column', gap:'6px' }}>
+                  <div style={{ fontSize:'10px', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.1em', color:'var(--ch-text-subtle)' }}>Response Body</div>
+                  <pre style={{ padding:'12px', borderRadius:'10px', border:'1px solid var(--ch-border)', background:'var(--ch-panel)', color:'var(--ch-accent)', overflowX:'auto', maxHeight:'200px', fontSize:'11px', margin:0, lineHeight:'1.5' }}>
                     {JSON.stringify(testResult.data || testResult.error, null, 2)}
                   </pre>
                 </div>

@@ -100,55 +100,42 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
 
   return (
     <ProtectedLayout title="Project Management Directory" eyebrow="Workspace Setup">
-      <div className="flex flex-col gap-6 font-sans">
-        
+      <div style={{ display:'flex', flexDirection:'column', gap:'20px', fontFamily:"'Inter',sans-serif", paddingBottom:'40px' }}>
+
+        {/* Page header */}
+        <div style={{ paddingBottom:'16px', borderBottom:'1px solid #232326' }}>
+          <h1 style={{ fontSize:'22px', fontWeight:800, color:'#FFFFFF', margin:0, letterSpacing:'-0.02em' }}>Project Management</h1>
+          <p style={{ fontSize:'12px', color:'#71717A', marginTop:'4px', marginBottom:0 }}>Provision, configure, and monitor all project webhook nodes.</p>
+        </div>
+
         {/* Sub-Navigation Pill Bar */}
-        <div className="flex items-center gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
-          <button
-            type="button"
-            onClick={() => { setSubView('directory'); navigate('/projects'); }}
-            className={`px-4 py-2 text-xs font-bold rounded-xl transition ${
-              subView === 'directory'
-                ? 'bg-indigo-600 text-white shadow-md'
-                : 'bg-zinc-800/40 text-zinc-400 hover:text-white hover:bg-zinc-800'
-            }`}
-          >
-            Project Directory
-          </button>
-          <button
-            type="button"
-            onClick={() => { setSubView('tenant-rules'); navigate('/projects/tenant-rules'); }}
-            className={`px-4 py-2 text-xs font-bold rounded-xl transition ${
-              subView === 'tenant-rules'
-                ? 'bg-indigo-600 text-white shadow-md'
-                : 'bg-zinc-800/40 text-zinc-400 hover:text-white hover:bg-zinc-800'
-            }`}
-          >
-            Tenant Isolation Rules
-          </button>
-          <button
-            type="button"
-            onClick={() => { setSubView('routing-rules'); navigate('/projects/routing-rules'); }}
-            className={`px-4 py-2 text-xs font-bold rounded-xl transition ${
-              subView === 'routing-rules'
-                ? 'bg-indigo-600 text-white shadow-md'
-                : 'bg-zinc-800/40 text-zinc-400 hover:text-white hover:bg-zinc-800'
-            }`}
-          >
-            Event Routing Rules
-          </button>
+        <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+          {[['directory','Project Directory'], ['tenant-rules','Tenant Isolation Rules'], ['routing-rules','Event Routing Rules']].map(([view, label]) => (
+            <button
+              key={view}
+              type="button"
+              onClick={() => { setSubView(view); navigate(view === 'directory' ? '/projects' : `/projects/${view}`); }}
+              style={{
+                padding:'7px 16px', fontSize:'12px', fontWeight: subView===view ? 700 : 600,
+                borderRadius:'9px', border:`1px solid ${subView===view ? '#2E2E32' : '#232326'}`,
+                background: subView===view ? '#1A1A1C' : 'transparent',
+                color: subView===view ? '#39FF14' : '#A1A1AA',
+                cursor:'pointer', transition:'all 0.15s',
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         {feedback.message && (
-          <div className={`rounded-2xl p-4 text-xs font-semibold flex items-center justify-between border ${
-            feedback.type === 'error' ? 'bg-rose-500/10 text-rose-300 border-rose-500/30' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-          }`}>
-            <div className="flex items-center gap-2">
-              {feedback.type === 'error' ? <AlertTriangle className="h-4 w-4 text-rose-400" /> : <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'12px 16px', borderRadius:'12px', fontSize:'12px', fontWeight:600, background: feedback.type==='error' ? 'rgba(244,63,94,0.10)' : 'rgba(57,255,20,0.10)', color: feedback.type==='error' ? '#F43F5E' : '#39FF14', border:`1px solid ${feedback.type==='error' ? 'rgba(244,63,94,0.22)' : 'rgba(57,255,20,0.22)'}` }}>
+            <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+              {feedback.type === 'error' ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
               <span>{feedback.message}</span>
             </div>
-            <button type="button" onClick={() => setFeedback({ type: '', message: '' })} className="hover:opacity-75">
-              <X className="h-4 w-4" />
+            <button type="button" onClick={() => setFeedback({ type:'', message:'' })} style={{ background:'transparent', border:'none', cursor:'pointer', color:'inherit', display:'flex' }}>
+              <X size={14} />
             </button>
           </div>
         )}
@@ -162,46 +149,32 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
         )}
 
         {subView === 'tenant-rules' && (
-          <div className="space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 backdrop-blur-md">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
-              <div>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <ShieldCheck className="h-5 w-5 text-indigo-400" />
-                  Tenant Isolation Boundaries & Security Rules
-                </h3>
-                <p className="text-xs text-zinc-400 mt-1">
-                  Enforces isolated Redis key namespaces, HMAC-SHA256 signature requirements, and rate limit quotas across active project nodes.
-                </p>
-              </div>
+          <div style={{ borderRadius:'16px', border:'1px solid #232326', background:'#1A1A1C', padding:'24px', display:'flex', flexDirection:'column', gap:'16px' }}>
+            <div style={{ paddingBottom:'14px', borderBottom:'1px solid #232326' }}>
+              <h3 style={{ fontSize:'14px', fontWeight:800, color:'#FFFFFF', margin:0, display:'flex', alignItems:'center', gap:'8px' }}>
+                <ShieldCheck size={16} style={{ color:'#39FF14' }} />
+                Tenant Isolation Boundaries &amp; Security Rules
+              </h3>
+              <p style={{ fontSize:'12px', color:'#71717A', marginTop:'6px', marginBottom:0 }}>Enforces isolated Redis key namespaces, HMAC-SHA256 signature requirements, and rate limit quotas.</p>
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-2">
-                <div className="font-bold text-indigo-400">Strict Namespace Isolation</div>
-                <p className="text-zinc-400 text-[11px]">Each project operates in isolated Redis Pub/Sub channels and database scope, prohibiting cross-tenant data leakage.</p>
-              </div>
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-2">
-                <div className="font-bold text-emerald-400">Signature Enforcement</div>
-                <p className="text-zinc-400 text-[11px]">Mandatory constant-time HMAC-SHA256 signature verification on all incoming webhook payloads.</p>
-              </div>
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-2">
-                <div className="font-bold text-amber-400">Rate Limiting & Throttling</div>
-                <p className="text-zinc-400 text-[11px]">Per-second sliding window rate limits (100 req/sec per project node) backed by Redis atomic memory structures.</p>
-              </div>
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:'14px' }}>
+              {[{t:'Strict Namespace Isolation',c:'#39FF14',d:'Each project operates in isolated Redis Pub/Sub channels and database scope.'},{t:'Signature Enforcement',c:'#39FF14',d:'Mandatory constant-time HMAC-SHA256 verification on all incoming webhook payloads.'},{t:'Rate Limiting & Throttling',c:'#F59E0B',d:'Per-second sliding window limits (100 req/sec per node) backed by Redis atomic memory.'}].map(({t,c,d}) => (
+                <div key={t} style={{ borderRadius:'12px', border:'1px solid #232326', background:'#0E0E0F', padding:'16px' }}>
+                  <div style={{ fontSize:'12px', fontWeight:700, color:c, marginBottom:'6px' }}>{t}</div>
+                  <p style={{ fontSize:'11px', color:'#71717A', margin:0, lineHeight:'1.6' }}>{d}</p>
+                </div>
+              ))}
             </div>
-
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 text-xs space-y-3">
-              <div className="font-bold text-zinc-200">Active Tenant Workspaces</div>
-              <div className="divide-y divide-zinc-800">
+            <div style={{ borderRadius:'12px', border:'1px solid #232326', background:'#0E0E0F', padding:'16px' }}>
+              <div style={{ fontSize:'12px', fontWeight:700, color:'#E4E4E7', marginBottom:'10px' }}>Active Tenant Workspaces</div>
+              <div style={{ display:'flex', flexDirection:'column' }}>
                 {projects.map((p) => (
-                  <div key={p.id} className="py-2.5 flex items-center justify-between">
+                  <div key={p.id} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'10px 0', borderBottom:'1px solid #1F1F23' }}>
                     <div>
-                      <div className="font-semibold text-white">{p.name}</div>
-                      <div className="text-[10px] text-zinc-500 font-mono">ID: {p.id} • Retention: {p.retention_days || 30} Days</div>
+                      <div style={{ fontSize:'12px', fontWeight:600, color:'#FFFFFF' }}>{p.name}</div>
+                      <div style={{ fontSize:'10px', color:'#71717A', fontFamily:"'JetBrains Mono',monospace", marginTop:'2px' }}>ID: {p.id} • Retention: {p.retention_days || 30} Days</div>
                     </div>
-                    <span className="font-mono text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded border border-emerald-500/30">
-                      Isolated Active
-                    </span>
+                    <span style={{ fontSize:'10px', fontWeight:700, fontFamily:"'JetBrains Mono',monospace", background:'rgba(57,255,20,0.10)', color:'#39FF14', padding:'3px 10px', borderRadius:'999px', border:'1px solid rgba(57,255,20,0.22)' }}>Isolated Active</span>
                   </div>
                 ))}
               </div>
@@ -210,52 +183,43 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
         )}
 
         {subView === 'routing-rules' && (
-          <div className="space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 backdrop-blur-md">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
-              <div>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <Database className="h-5 w-5 text-emerald-400" />
-                  Event Routing Rules & Destination Targets
-                </h3>
-                <p className="text-xs text-zinc-400 mt-1">
-                  Configure multi-destination URL targets, fallbacks, and dead-letter routing queues.
-                </p>
-              </div>
+          <div style={{ borderRadius:'16px', border:'1px solid #232326', background:'#1A1A1C', padding:'24px', display:'flex', flexDirection:'column', gap:'16px' }}>
+            <div style={{ paddingBottom:'14px', borderBottom:'1px solid #232326' }}>
+              <h3 style={{ fontSize:'14px', fontWeight:800, color:'#FFFFFF', margin:0, display:'flex', alignItems:'center', gap:'8px' }}>
+                <Database size={16} style={{ color:'#39FF14' }} />
+                Event Routing Rules &amp; Destination Targets
+              </h3>
+              <p style={{ fontSize:'12px', color:'#71717A', marginTop:'6px', marginBottom:0 }}>Configure multi-destination URL targets, fallbacks, and dead-letter routing queues.</p>
             </div>
-
-            <div className="space-y-3 text-xs">
+            <div style={{ display:'flex', flexDirection:'column', gap:'10px' }}>
               {projects.map((p) => (
-                <div key={p.id} className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-indigo-300">{p.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/projects/${p.id}`)}
-                      className="text-[11px] text-indigo-400 hover:underline"
-                    >
-                      Configure Target Rules →
-                    </button>
+                <div key={p.id} style={{ borderRadius:'12px', border:'1px solid #232326', background:'#0E0E0F', padding:'16px', display:'flex', alignItems:'center', justifyContent:'space-between', gap:'12px' }}>
+                  <div>
+                    <div style={{ fontSize:'12px', fontWeight:700, color:'#39FF14' }}>{p.name}</div>
+                    <p style={{ fontSize:'11px', color:'#71717A', margin:'4px 0 0', lineHeight:'1.5' }}>Routes event types to upstream endpoints with exponential backoff retries (1–5 attempts) and DLQ failover.</p>
                   </div>
-                  <p className="text-[11px] text-zinc-400">Routes event types to upstream endpoints with exponential backoff retries (1-5 attempts) and DLQ failover.</p>
+                  <button type="button" onClick={() => navigate(`/projects/${p.id}`)} style={{ fontSize:'11px', fontWeight:700, color:'#39FF14', background:'transparent', border:'none', cursor:'pointer', whiteSpace:'nowrap' }}>
+                    Configure →
+                  </button>
                 </div>
               ))}
             </div>
           </div>
         )}
 
-        {/* Provision New Project Node Modal with Custom Data Retention */}
+        {/* Provision New Project Node Modal */}
         {showCreateModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-            <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900 space-y-5 shadow-2xl custom-scrollbar">
-              <div className="flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 pb-3">
-                <h3 className="text-base font-extrabold text-zinc-900 dark:text-white flex items-center gap-2">
-                  <Plus className="h-5 w-5 text-emerald-500" />
+            <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[#1f1f23] bg-[#121214] p-6 space-y-5 shadow-2xl custom-scrollbar text-zinc-100">
+              <div className="flex items-center justify-between border-b border-[#1f1f23] pb-3">
+                <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <Plus className="h-5 w-5 text-emerald-400" />
                   Provision New Project Workspace Node
                 </h3>
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="text-zinc-400 hover:text-zinc-600 dark:hover:text-white"
+                  className="text-zinc-400 hover:text-white"
                 >
                   <X className="h-5 w-5" />
                 </button>
@@ -265,7 +229,7 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
                 {/* Basic Metadata */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-1">
+                    <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
                       Project Name *
                     </label>
                     <input
@@ -274,12 +238,12 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
                       placeholder="e.g. Payment Gateway Ingestion"
                       value={newProjectForm.name}
                       onChange={(e) => setNewProjectForm((prev) => ({ ...prev, name: e.target.value }))}
-                      className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white font-semibold"
+                      className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] px-3.5 py-2.5 text-white outline-none focus:border-[#10b981] font-semibold"
                     />
                   </div>
 
                   <div>
-                    <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-1">
+                    <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
                       Description
                     </label>
                     <input
@@ -287,13 +251,13 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
                       placeholder="Optional project purpose..."
                       value={newProjectForm.description}
                       onChange={(e) => setNewProjectForm((prev) => ({ ...prev, description: e.target.value }))}
-                      className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200"
+                      className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] px-3.5 py-2.5 text-zinc-200 outline-none focus:border-[#10b981]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-1">
+                  <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
                     Default Webhook Endpoint URL *
                   </label>
                   <input
@@ -302,26 +266,26 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
                     placeholder="https://api.yourcompany.com/webhooks"
                     value={newProjectForm.targetUrl}
                     onChange={(e) => setNewProjectForm((prev) => ({ ...prev, targetUrl: e.target.value }))}
-                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 font-mono text-emerald-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-emerald-400 outline-none focus:border-emerald-500"
+                    className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] px-3.5 py-2.5 font-mono text-emerald-400 outline-none focus:border-[#10b981]"
                   />
                 </div>
 
-                {/* 🛡️ Custom Data Retention & Scheduling Settings */}
-                <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4 space-y-3 dark:bg-emerald-950/20">
-                  <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-extrabold text-xs">
+                {/* Custom Data Retention Settings */}
+                <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-emerald-400 font-extrabold text-xs">
                     <Clock className="h-4 w-4" />
                     <span>Project-Level Retention & Purge Settings</span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-1">
+                      <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
                         Retention Policy Mode
                       </label>
                       <select
                         value={newProjectForm.retentionMode}
                         onChange={(e) => setNewProjectForm((prev) => ({ ...prev, retentionMode: e.target.value }))}
-                        className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] px-3 py-2 text-white outline-none focus:border-[#10b981]"
                       >
                         <option value="preset_days">Rolling Retention (Days)</option>
                         <option value="specific_datetime">Specific Expiration Date</option>
@@ -330,7 +294,7 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
                     </div>
 
                     <div>
-                      <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-1">
+                      <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
                         Retention Period (Days)
                       </label>
                       <input
@@ -339,14 +303,14 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
                         max={365}
                         value={newProjectForm.retentionDays}
                         onChange={(e) => setNewProjectForm((prev) => ({ ...prev, retentionDays: e.target.value }))}
-                        className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 font-mono text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] px-3 py-2 font-mono text-white outline-none focus:border-[#10b981]"
                       />
                     </div>
                   </div>
 
                   {/* Daily Purge Schedule */}
                   <div>
-                    <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-1">
+                    <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
                       Daily Automated Purge Execution Time (HH : MM : SS)
                     </label>
                     <div className="flex items-center gap-2 font-mono">
@@ -356,7 +320,7 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
                         max={23}
                         value={newProjectForm.deleteHour}
                         onChange={(e) => setNewProjectForm((prev) => ({ ...prev, deleteHour: e.target.value }))}
-                        className="w-16 rounded-xl border border-zinc-200 bg-zinc-50 p-2 text-center text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="w-16 rounded-xl border border-[#1f1f23] bg-[#09090b] p-2 text-center text-white outline-none focus:border-[#10b981]"
                       />
                       <span>:</span>
                       <input
@@ -365,7 +329,7 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
                         max={59}
                         value={newProjectForm.deleteMinute}
                         onChange={(e) => setNewProjectForm((prev) => ({ ...prev, deleteMinute: e.target.value }))}
-                        className="w-16 rounded-xl border border-zinc-200 bg-zinc-50 p-2 text-center text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="w-16 rounded-xl border border-[#1f1f23] bg-[#09090b] p-2 text-center text-white outline-none focus:border-[#10b981]"
                       />
                       <span>:</span>
                       <input
@@ -374,25 +338,25 @@ export default function ProjectsPage({ initialSubView = 'directory' }) {
                         max={59}
                         value={newProjectForm.deleteSecond}
                         onChange={(e) => setNewProjectForm((prev) => ({ ...prev, deleteSecond: e.target.value }))}
-                        className="w-16 rounded-xl border border-zinc-200 bg-zinc-50 p-2 text-center text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white"
+                        className="w-16 rounded-xl border border-[#1f1f23] bg-[#09090b] p-2 text-center text-white outline-none focus:border-[#10b981]"
                       />
-                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400 font-sans ml-2">(UTC)</span>
+                      <span className="text-[11px] text-zinc-400 font-sans ml-2">(UTC)</span>
                     </div>
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800 flex justify-end gap-3">
+                <div className="pt-3 border-t border-[#1f1f23] flex justify-end gap-3">
                   <button
                     type="button"
                     onClick={() => setShowCreateModal(false)}
-                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 font-semibold text-zinc-600 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:text-white"
+                    className="rounded-xl border border-[#1f1f23] bg-[#1a1a1d] px-4 py-2.5 font-semibold text-zinc-300 hover:text-white"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={creating}
-                    className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2.5 font-bold text-white shadow-lg transition active:scale-95 disabled:opacity-50"
+                    className="rounded-xl bg-[#10b981] hover:bg-[#059669] px-5 py-2.5 font-bold text-black shadow-lg transition active:scale-95 disabled:opacity-50"
                   >
                     {creating ? 'Provisioning...' : 'Provision Project Workspace'}
                   </button>

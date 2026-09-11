@@ -1,18 +1,31 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LogOut, ChevronRight } from 'lucide-react';
-import ThemeToggle from './ThemeToggle';
+import { LogOut, ChevronRight, Bell } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import ThemeToggle from './ThemeToggle';
+
+const C = {
+  canvas:    'var(--ch-canvas)',
+  panel:     'var(--ch-panel)',
+  card:      'var(--ch-card)',
+  border:    'var(--ch-border)',
+  accent:    'var(--ch-accent)',
+  accentDim: 'var(--ch-accent-dim)',
+  accentBdr: 'var(--ch-accent-border)',
+  textPrim:  'var(--ch-text-primary)',
+  textSec:   'var(--ch-text-secondary)',
+  textMuted: 'var(--ch-text-muted)',
+  textSubtle:'var(--ch-text-subtle)',
+  rose:      'var(--ch-rose)',
+  roseDim:   'var(--ch-rose-dim)',
+};
 
 export default function Navbar() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const handleLogout = async () => {
-    await logout();
-    navigate('/login');
-  };
+  const handleLogout = async () => { await logout(); navigate('/login'); };
 
   const getPageTitle = () => {
     const p = location.pathname;
@@ -24,49 +37,115 @@ export default function Navbar() {
     return 'Company Dashboard';
   };
 
-  const pageTitle = getPageTitle();
+  const userInitials = user?.email ? user.email.substring(0, 2).toUpperCase() : 'US';
 
   return (
-    <header className="sticky top-0 z-20 w-full border-b border-zinc-200 bg-white/95 backdrop-blur dark:border-zinc-800/80 dark:bg-[#121625]/95 transition-colors font-sans select-none shrink-0">
-      <div className="w-full flex h-14 items-center justify-between px-6">
-        
-        {/* Left Side: Clean Page Title */}
-        <div className="flex items-center gap-2 font-sans">
-          <span className="text-xs text-zinc-400 font-medium">EDS Engine</span>
-          <ChevronRight size={14} className="text-zinc-400" />
-          <h1 className="text-sm font-bold text-zinc-900 dark:text-white">{pageTitle}</h1>
+    <header style={{
+      height: '56px', minHeight: '56px',
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+      padding: '0 24px',
+      borderBottom: `1px solid ${C.border}`,
+      background: C.panel,
+      backdropFilter: 'blur(12px)',
+      WebkitBackdropFilter: 'blur(12px)',
+      zIndex: 20, flexShrink: 0,
+      fontFamily: "'Inter', sans-serif",
+      userSelect: 'none',
+    }}>
+
+      {/* Left: Breadcrumb */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+        <span style={{ fontSize: '12px', color: C.textSubtle, fontWeight: 500 }}>
+          EDS Gateway
+        </span>
+        <ChevronRight size={13} style={{ color: C.textSubtle }} />
+        <h1 style={{
+          fontSize: '13px', fontWeight: 700, color: C.textPrim,
+          margin: 0, letterSpacing: '-0.01em',
+        }}>
+          {getPageTitle()}
+        </h1>
+      </div>
+
+      {/* Right: Status + User badge + Logout */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+
+        {/* Live system indicator */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: '6px',
+          padding: '4px 11px', borderRadius: '999px',
+          background: C.accentDim, border: `1px solid ${C.accentBdr}`,
+        }}>
+          <span style={{
+            width: '6px', height: '6px', borderRadius: '50%',
+            background: C.accent, display: 'inline-block',
+            animation: 'chPulse 2s ease-in-out infinite',
+          }} />
+          <span style={{ fontSize: '11px', fontWeight: 700, color: C.accent, letterSpacing: '0.02em' }}>
+            Live
+          </span>
         </div>
 
-        {/* Right Side: Theme Toggle, User Profile & Exit */}
-        <div className="flex items-center gap-3">
-          <ThemeToggle />
+        {/* Theme toggle */}
+        <ThemeToggle />
 
-          {/* User Profile Badge */}
-          <div className="flex items-center gap-2 border-l border-zinc-200 dark:border-zinc-800/80 pl-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white font-bold text-xs shadow-sm">
-              {user?.email ? user.email.substring(0, 2).toUpperCase() : 'US'}
-            </div>
-            <div className="hidden sm:flex flex-col text-left">
-              <span className="text-xs font-bold text-zinc-800 dark:text-white truncate max-w-[120px]">
-                {user?.company_name || 'Organization'}
-              </span>
-              <span className="text-[10px] text-zinc-400 truncate max-w-[120px]">
-                {user?.email}
-              </span>
-            </div>
+        {/* Notification bell */}
+        <button
+          type="button"
+          style={{
+            background: C.card, border: `1px solid ${C.border}`,
+            borderRadius: '9px', padding: '6px', cursor: 'pointer',
+            display: 'flex', alignItems: 'center', color: C.textMuted,
+            transition: 'all 0.15s',
+          }}
+          onMouseEnter={e => { e.currentTarget.style.borderColor = C.border; e.currentTarget.style.color = C.textSec; }}
+          onMouseLeave={e => { e.currentTarget.style.color = C.textMuted; }}
+          title="Notifications"
+        >
+          <Bell size={14} />
+        </button>
+
+        {/* Divider */}
+        <div style={{ width: '1px', height: '22px', background: C.border }} />
+
+        {/* User badge */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+          <div style={{
+            width: '28px', height: '28px', borderRadius: '8px',
+            background: C.accent, display: 'flex', alignItems: 'center',
+            justifyContent: 'center', color: '#050505',
+            fontWeight: 800, fontSize: '11px', flexShrink: 0,
+          }}>
+            {userInitials}
           </div>
-
-          {/* Exit Button */}
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Exit / Logout"
-            className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-bold text-rose-500 hover:bg-rose-500/10 dark:border-zinc-800 dark:bg-zinc-950 transition"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Exit</span>
-          </button>
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <span style={{ fontSize: '12px', fontWeight: 700, color: C.textSec, maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {user?.company_name || 'Organization'}
+            </span>
+            <span style={{ fontSize: '10px', color: C.textSubtle, maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {user?.email}
+            </span>
+          </div>
         </div>
+
+        {/* Exit button */}
+        <button
+          type="button"
+          onClick={handleLogout}
+          title="Exit / Logout"
+          style={{
+            display: 'flex', alignItems: 'center', gap: '5px',
+            padding: '6px 12px', borderRadius: '9px',
+            border: `1px solid ${C.border}`, background: C.card,
+            fontSize: '12px', fontWeight: 600, color: C.rose,
+            cursor: 'pointer', transition: 'all 0.15s',
+          }}
+          onMouseEnter={e => { e.currentTarget.style.background = C.roseDim; e.currentTarget.style.borderColor = 'rgba(244,63,94,0.25)'; }}
+          onMouseLeave={e => { e.currentTarget.style.background = C.card; e.currentTarget.style.borderColor = C.border; }}
+        >
+          <LogOut size={13} />
+          <span>Exit</span>
+        </button>
 
       </div>
     </header>
