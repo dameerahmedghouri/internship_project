@@ -24,8 +24,8 @@ class WebhookEvent(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
-    project = relationship("Project", back_populates="webhook_events", lazy="selectin")
-    event_config = relationship("EventConfig", back_populates="webhook_events", lazy="selectin")
+    project = relationship("Project", back_populates="webhook_events", lazy="select")
+    event_config = relationship("EventConfig", back_populates="webhook_events", lazy="select")
     logs = relationship(
         "WebhookLog",
         back_populates="event",
@@ -33,5 +33,5 @@ class WebhookEvent(Base):
         passive_deletes=True,
         primaryjoin="WebhookEvent.event_id == WebhookLog.event_id",
         foreign_keys="[WebhookLog.event_id]",
-        lazy="selectin",
+        lazy="select",
     )

@@ -158,34 +158,27 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen w-screen overflow-hidden bg-[#070709] text-zinc-100 font-sans flex items-center justify-center relative">
-      {/* Background Mesh Grid */}
-      <div className="absolute inset-0 bg-[linear-gradient(to_right,#1f2430_1px,transparent_1px),linear-gradient(to_bottom,#1f2430_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_50%,#000_70%,transparent_100%)] opacity-[0.14] pointer-events-none" />
-
-      {/* Ambient Cosmic Orbs */}
-      <div className="absolute top-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full blur-[140px] opacity-[0.09] bg-[#10b981] pointer-events-none" />
-      <div className="absolute bottom-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full blur-[140px] opacity-[0.08] bg-indigo-500 pointer-events-none" />
-
-      <div className="relative z-10 w-full max-w-5xl px-4 py-8 sm:px-6">
-        <div className="grid w-full overflow-hidden rounded-3xl border border-[#1f1f23] bg-[#101012] shadow-2xl lg:grid-cols-[1.05fr_0.95fr]">
+    <div className="min-h-screen w-screen overflow-hidden bg-[#09090b] text-zinc-100 font-sans flex items-center justify-center relative">
+      <div className="relative z-10 w-full max-w-4xl px-4 py-8 sm:px-6">
+        <div className="grid w-full overflow-hidden rounded-2xl border border-[#27272a] bg-[#121214] shadow-2xl lg:grid-cols-[1.05fr_0.95fr]">
           
           {/* Left Hero Panel */}
-          <div className="relative overflow-hidden bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.18),_transparent_35%),linear-gradient(135deg,_#09090b_0%,_#121214_100%)] p-8 sm:p-12 border-r border-[#1f1f23] flex flex-col justify-between">
+          <div className="relative overflow-hidden bg-[#0c0c0e] p-8 sm:p-10 border-r border-[#27272a] flex flex-col justify-between">
             <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-400">
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <div className="inline-flex items-center gap-2 rounded-md border border-[#27272a] bg-[#18181b] px-3 py-1 text-[11px] font-semibold text-zinc-300">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 New Ingress Workspace
               </div>
-              <h1 className="mt-7 text-3xl font-extrabold tracking-tight text-white leading-tight sm:text-4xl">
-                Deploy production-grade webhook infrastructure.
+              <h1 className="mt-6 text-2xl font-bold tracking-tight text-white leading-snug sm:text-3xl">
+                Deploy Production-Grade Webhook Infrastructure.
               </h1>
-              <p className="mt-4 text-sm leading-relaxed text-zinc-400">
+              <p className="mt-3 text-xs leading-relaxed text-zinc-400">
                 Sign up with your Google account or email to configure projects, dead letter recovery, and low-latency delivery policies.
               </p>
             </div>
 
             <div className="mt-8 text-xs text-zinc-500 font-medium">
-              Backed by FastAPI, RabbitMQ, PostgreSQL &amp; Redis.
+              Backed by FastAPI, RabbitMQ, PostgreSQL &amp; Redis Pub/Sub.
             </div>
           </div>
 

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2, AlertTriangle, X, Key, Eye, EyeOff,
-  Laptop, Smartphone, User, Shield, Bell, Lock, Palette, Sparkles, Check
+  Laptop, Smartphone, User, Shield, Bell, Lock, Palette, Sparkles, Check,
+  Upload, FolderOpen, Image, Trash2, Camera, Link, RefreshCw
 } from 'lucide-react';
 import ProtectedLayout from '../components/ProtectedLayout';
 import { useAuth } from '../context/AuthContext';
@@ -39,12 +40,10 @@ function SettingRow({ label, description, children, borderBottom = true }) {
       <div style={{ flex:1 }}>
         <div style={{ fontSize:'12px', fontWeight:600, color: C.textSec }}>{label}</div>
         {description && (
-          <div style={{ fontSize:'11px', color: C.textSubtle, marginTop:'3px', lineHeight:'1.5' }}>
-            {description}
-          </div>
+          <div style={{ fontSize:'11px', color: C.textSubtle, marginTop:'2px' }}>{description}</div>
         )}
       </div>
-      <div style={{ flexShrink:0 }}>{children}</div>
+      <div>{children}</div>
     </div>
   );
 }
@@ -75,10 +74,28 @@ function Toggle({ enabled, onToggle }) {
   );
 }
 
-// ── Action button ─────────────────────────────────────────────
-function ActionBtn({ label, onClick, variant='secondary' }) {
-  const isPrimary = variant === 'primary';
+// ── Action button component ───────────────────────────────────
+function ActionBtn({ label, onClick, isPrimary = false, danger = false }) {
   const [hov, setHov] = useState(false);
+  if (danger) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        onMouseEnter={() => setHov(true)}
+        onMouseLeave={() => setHov(false)}
+        style={{
+          padding:'7px 16px', borderRadius:'9px', fontSize:'12px', fontWeight:600,
+          border: `1px solid ${C.roseBdr}`,
+          background: hov ? C.rose : C.roseDim,
+          color: hov ? '#fff' : C.rose,
+          cursor:'pointer', transition:'all 0.15s', whiteSpace:'nowrap',
+        }}
+      >
+        {label}
+      </button>
+    );
+  }
   return (
     <button
       type="button"
@@ -104,6 +121,10 @@ export default function SettingsPage() {
   const [searchParams] = useSearchParams();
   const activeTabParam = searchParams.get('tab') || 'security';
 
+  const fileInputRef = useRef(null);
+  const [showUrlInput, setShowUrlInput]     = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+
   const [feedback, setFeedback]             = useState({ type:'', message:'' });
   const [savingPassword, setSavingPassword] = useState(false);
   const [savingProfile, setSavingProfile]   = useState(false);
@@ -118,6 +139,75 @@ export default function SettingsPage() {
     avatarUrl: user?.profile_image || '',
     walletAddress: '0x71C...89A2',
   });
+
+  // Keep profileForm in sync with currently logged in user
+  useEffect(() => {
+    if (user) {
+      setProfileForm((prev) => ({
+        ...prev,
+        companyName: user.company_name || prev.companyName,
+        email: user.email || prev.email,
+        avatarUrl: user.profile_image || '',
+      }));
+    }
+  }, [user?.email, user?.profile_image, user?.company_name]);
+
+  // Browse file and compress to crisp Data URL
+  const handleFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setFeedback({ type: 'error', message: 'Please select an image file (PNG, JPG, WebP).' });
+      return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      setFeedback({ type: 'error', message: 'Image size should be under 10MB.' });
+      return;
+    }
+
+    setUploadingImage(true);
+    const reader = new FileReader();
+    reader.onload = (readerEvent) => {
+      const img = new window.Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const maxDim = 256;
+        let width = img.width;
+        let height = img.height;
+
+        if (width > height) {
+          if (width > maxDim) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          }
+        } else {
+          if (height > maxDim) {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        setProfileForm((prev) => ({ ...prev, avatarUrl: dataUrl }));
+        setUploadingImage(false);
+        setFeedback({ type: 'success', message: '✓ Photo loaded! Click "Save Changes" to apply to your account.' });
+        setTimeout(() => setFeedback({ type: '', message: '' }), 4000);
+      };
+      img.onerror = () => {
+        setUploadingImage(false);
+        setFeedback({ type: 'error', message: 'Could not process image file.' });
+      };
+      img.src = readerEvent.target.result;
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleSaveProfile = async () => {
     setSavingProfile(true);
@@ -359,58 +449,142 @@ export default function SettingsPage() {
                 <p style={{ fontSize:'11px', color: C.textSubtle, margin:0 }}>Manage your display avatar (Google profile picture or custom image) and organization details.</p>
               </div>
 
-              {/* Avatar Preview & URL */}
-              <div style={{ display:'flex', alignItems:'center', gap:'18px', padding:'16px', background: C.panel, borderRadius:'12px', border:`1px solid ${C.border}` }}>
-                <div style={{ position:'relative', flexShrink:0 }}>
+              {/* Avatar Preview & File Browser */}
+              <div style={{ display:'flex', alignItems:'center', gap:'18px', padding:'18px', background: C.panel, borderRadius:'14px', border:`1px solid ${C.border}` }}>
+                <div 
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Click to browse and upload image from your computer"
+                  style={{ position:'relative', flexShrink:0, cursor:'pointer' }}
+                >
                   {profileForm.avatarUrl ? (
                     <img
                       src={profileForm.avatarUrl}
                       alt="Avatar"
                       referrerPolicy="no-referrer"
                       crossOrigin="anonymous"
-                      style={{ width:'64px', height:'64px', borderRadius:'16px', objectFit:'cover', border:`2px solid ${C.accent}` }}
+                      style={{ width:'72px', height:'72px', borderRadius:'18px', objectFit:'cover', border:`2px solid ${C.accent}`, display:'block' }}
                       onError={(e) => { e.currentTarget.src = `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(profileForm.companyName || 'EDS')}`; }}
                     />
                   ) : (
                     <div style={{
-                      width:'64px', height:'64px', borderRadius:'16px',
+                      width:'72px', height:'72px', borderRadius:'18px',
                       background: C.accent, display:'flex', alignItems:'center',
                       justifyContent:'center', color:'#050505',
-                      fontWeight:900, fontSize:'20px', border:`2px solid ${C.border}`
+                      fontWeight:900, fontSize:'22px', border:`2px solid ${C.border}`
                     }}>
-                      {(profileForm.companyName || 'US').slice(0, 2).toUpperCase()}
+                      {(profileForm.companyName || user?.email || 'US').slice(0, 2).toUpperCase()}
                     </div>
                   )}
-                  <span style={{ position:'absolute', bottom:'-4px', right:'-4px', width:'14px', height:'14px', borderRadius:'50%', background: C.accent, border:'2px solid #000' }} />
+                  {/* Camera overlay badge */}
+                  <div style={{
+                    position:'absolute', bottom:'-4px', right:'-4px',
+                    width:'24px', height:'24px', borderRadius:'50%',
+                    background: C.accent, border:'2px solid #000',
+                    display:'flex', alignItems:'center', justifyContent:'center',
+                    color: '#050505', boxShadow: '0 2px 6px rgba(0,0,0,0.4)'
+                  }}>
+                    <Camera size={12} />
+                  </div>
                 </div>
 
-                <div style={{ flex:1 }}>
-                  <label style={{ display:'block', fontSize:'11px', fontWeight:600, color: C.textMuted, marginBottom:'6px', textTransform:'uppercase', letterSpacing:'0.06em' }}>
-                    Avatar Image URL (Google Photo, DiceBear, or Image link)
-                  </label>
-                  <input
-                    type="url"
-                    value={profileForm.avatarUrl}
-                    onChange={e => setProfileForm({ ...profileForm, avatarUrl: e.target.value })}
-                    placeholder="https://lh3.googleusercontent.com/... or https://..."
-                    style={{
-                      width:'100%', padding:'9px 12px', borderRadius:'8px',
-                      border:`1px solid ${C.border}`, background: C.canvas,
-                      color: C.textPrim, fontSize:'12px', outline:'none',
-                      transition:'border-color 0.15s', boxSizing:'border-box',
-                    }}
-                    onFocus={e => e.target.style.borderColor = C.accent}
-                    onBlur={e => e.target.style.borderColor = C.border}
-                  />
-                  <div style={{ display:'flex', alignItems:'center', gap:'8px', marginTop:'8px' }}>
-                    <span style={{ fontSize:'10px', color: C.textSubtle }}>Quick Avatars:</span>
+                <div style={{ flex:1, display:'flex', flexDirection:'column', gap:'8px' }}>
+                  <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:'8px' }}>
+                    <div>
+                      <div style={{ fontSize:'13px', fontWeight:700, color: C.textPrim }}>
+                        Profile Photo
+                      </div>
+                      <div style={{ fontSize:'11px', color: C.textMuted }}>
+                        JPG, PNG, GIF or WebP. Max 10MB.
+                      </div>
+                    </div>
+
+                    <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+                      <input
+                        type="file"
+                        ref={fileInputRef}
+                        onChange={handleFileChange}
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        style={{ display: 'none' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        style={{
+                          display:'inline-flex', alignItems:'center', gap:'6px',
+                          padding:'7px 14px', borderRadius:'9px',
+                          background: C.accent, color:'#050505',
+                          fontSize:'12px', fontWeight:700, border:'none',
+                          cursor:'pointer', transition:'opacity 0.15s'
+                        }}
+                      >
+                        <FolderOpen size={14} />
+                        <span>{uploadingImage ? 'Loading...' : 'Browse Photo'}</span>
+                      </button>
+
+                      {profileForm.avatarUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileForm({ ...profileForm, avatarUrl: '' })}
+                          style={{
+                            display:'inline-flex', alignItems:'center', gap:'5px',
+                            padding:'7px 12px', borderRadius:'9px',
+                            background: C.roseDim, border:`1px solid ${C.roseBdr}`,
+                            color: C.rose, fontSize:'12px', fontWeight:600,
+                            cursor:'pointer'
+                          }}
+                          title="Remove photo and use initials"
+                        >
+                          <Trash2 size={13} />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Toggle Direct Image URL Input */}
+                  <div style={{ marginTop:'4px' }}>
+                    {!showUrlInput ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowUrlInput(true)}
+                        style={{ background:'none', border:'none', padding:0, color: C.textSubtle, fontSize:'11px', textDecoration:'underline', cursor:'pointer' }}
+                      >
+                        + Paste Image URL directly instead
+                      </button>
+                    ) : (
+                      <div style={{ display:'flex', alignItems:'center', gap:'6px', marginTop:'4px' }}>
+                        <input
+                          type="url"
+                          value={profileForm.avatarUrl}
+                          onChange={e => setProfileForm({ ...profileForm, avatarUrl: e.target.value })}
+                          placeholder="https://lh3.googleusercontent.com/... or https://..."
+                          style={{
+                            flex:1, padding:'7px 10px', borderRadius:'8px',
+                            border:`1px solid ${C.border}`, background: C.canvas,
+                            color: C.textPrim, fontSize:'11px', outline:'none',
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowUrlInput(false)}
+                          style={{ padding:'6px 10px', borderRadius:'8px', background: C.card, border:`1px solid ${C.border}`, color: C.textMuted, fontSize:'11px', cursor:'pointer' }}
+                        >
+                          Close
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick Preset Avatars */}
+                  <div style={{ display:'flex', alignItems:'center', gap:'6px', marginTop:'2px' }}>
+                    <span style={{ fontSize:'10px', color: C.textSubtle }}>Or Choose Preset:</span>
                     {['Bot', 'Fox', 'Pixel', 'Coder'].map((preset) => (
                       <button
                         key={preset}
                         type="button"
                         onClick={() => setProfileForm({ ...profileForm, avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${preset}` })}
                         style={{
-                          fontSize:'10px', padding:'3px 8px', borderRadius:'6px',
+                          fontSize:'10px', padding:'2px 8px', borderRadius:'6px',
                           background: C.card, border:`1px solid ${C.border}`,
                           color: C.textSec, cursor:'pointer'
                         }}
@@ -418,15 +592,6 @@ export default function SettingsPage() {
                         {preset}
                       </button>
                     ))}
-                    {profileForm.avatarUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setProfileForm({ ...profileForm, avatarUrl: '' })}
-                        style={{ fontSize:'10px', padding:'3px 8px', borderRadius:'6px', background: C.roseDim, border:`1px solid ${C.roseBdr}`, color: C.rose, cursor:'pointer' }}
-                      >
-                        Reset to Initials
-                      </button>
-                    )}
                   </div>
                 </div>
               </div>

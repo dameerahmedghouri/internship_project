@@ -160,65 +160,55 @@ export default function LoginPage() {
   };
 
   return (
-    <div style={{ minHeight:'100vh', width:'100vw', overflow:'hidden', background:'#070709', color:'#E4E4E7', display:'flex', alignItems:'center', justifyContent:'center', fontFamily:"'Inter',sans-serif", position:'relative' }}>
-      {/* Background Mesh Grid */}
-      <div className="absolute inset-0 bg-[linear-gradient(to_right,#1f2430_1px,transparent_1px),linear-gradient(to_bottom,#1f2430_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_50%,#000_70%,transparent_100%)] opacity-[0.14] pointer-events-none" />
-      
-      {/* Ambient Cosmic Orbs */}
-      <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full blur-[140px] opacity-[0.09] bg-[#10b981] pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full blur-[140px] opacity-[0.08] bg-indigo-500 pointer-events-none" />
-
+    <div style={{ minHeight:'100vh', width:'100vw', overflow:'hidden', background:'#09090b', color:'#E4E4E7', display:'flex', alignItems:'center', justifyContent:'center', fontFamily:"'Inter',sans-serif", position:'relative' }}>
       {/* Main Container */}
-      <div className="relative z-10 w-full max-w-5xl px-4 py-8 sm:px-6">
-        <div className="grid w-full overflow-hidden rounded-3xl border border-[#1f1f23] bg-[#101012] shadow-2xl lg:grid-cols-[1.1fr_0.9fr]">
+      <div className="relative z-10 w-full max-w-4xl px-4 py-8 sm:px-6">
+        <div className="grid w-full overflow-hidden rounded-2xl border border-[#27272a] bg-[#121214] shadow-2xl lg:grid-cols-[1.1fr_0.9fr]">
           
           {/* Left Panel: Enterprise Aesthetics & Brand Info */}
-          <div className="relative flex flex-col justify-between overflow-hidden bg-[radial-gradient(circle_at_top_left,_rgba(16,185,129,0.12),_transparent_40%),linear-gradient(135deg,_#09090b_0%,_#121214_100%)] p-8 sm:p-12 border-r border-[#1f1f23]">
-            <div className="relative">
-              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
-                </span>
-                EDS Engine Console v2.0
+          <div className="relative flex flex-col justify-between overflow-hidden bg-[#0c0c0e] p-8 sm:p-10 border-r border-[#27272a]">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-md border border-[#27272a] bg-[#18181b] px-3 py-1 text-[11px] font-semibold text-zinc-300">
+                <span className="h-2 w-2 rounded-full bg-emerald-500"></span>
+                EDS Engine Console
               </div>
               
-              <h1 className="mt-7 text-3xl font-extrabold tracking-tight text-white leading-tight sm:text-4xl">
-                Sign in to your production <span className="bg-gradient-to-r from-emerald-400 via-emerald-300 to-emerald-400 bg-clip-text text-transparent">webhook command center</span>.
+              <h1 className="mt-6 text-2xl font-bold tracking-tight text-white leading-snug sm:text-3xl">
+                Enterprise Webhook Delivery Infrastructure.
               </h1>
               
-              <p className="mt-4 text-sm leading-relaxed text-zinc-400">
-                Monitor real-time ingress telemetry, analyze delivery signatures, and configure distributed webhook routing rules from a single pane.
+              <p className="mt-3 text-xs leading-relaxed text-zinc-400">
+                A resilient control plane for high-throughput webhook ingestion, Celery queue workers, and Dead Letter Queue (DLQ) telemetry.
               </p>
             </div>
 
-            {/* Feature Badges */}
-            <div className="relative mt-8 space-y-3">
-              <div className="flex items-center gap-3.5 rounded-2xl border border-[#1f1f23] bg-[#09090b]/80 p-3.5 transition hover:border-[#2b2b30]">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  <Activity size={17} />
+            {/* Feature Highlights */}
+            <div className="mt-8 space-y-2.5">
+              <div className="flex items-center gap-3 rounded-xl border border-[#27272a] bg-[#121214] p-3">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <Activity size={15} />
                 </div>
                 <div>
-                  <div className="text-xs font-bold text-zinc-200">Real-Time Telemetry &amp; Live Logs</div>
-                  <div className="text-[11px] text-zinc-400">Low-latency event streaming with automatic reconnects.</div>
+                  <div className="text-xs font-semibold text-zinc-200">Real-Time Event Telemetry</div>
+                  <div className="text-[11px] text-zinc-400">Redis Pub/Sub live log streaming with millisecond precision.</div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-3.5 rounded-2xl border border-[#1f1f23] bg-[#09090b]/80 p-3.5 transition hover:border-[#2b2b30]">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  <Code2 size={17} />
+              <div className="flex items-center gap-3 rounded-xl border border-[#27272a] bg-[#121214] p-3">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <Code2 size={15} />
                 </div>
                 <div>
-                  <div className="text-xs font-bold text-zinc-200">Google / Gmail Single Sign-On</div>
-                  <div className="text-[11px] text-zinc-400">Automatic profile avatar sync directly from your Google account.</div>
+                  <div className="text-xs font-semibold text-zinc-200">Asynchronous Ingestion</div>
+                  <div className="text-[11px] text-zinc-400">Instant 202 Accepted ingress backed by RabbitMQ durability.</div>
                 </div>
               </div>
             </div>
 
             {/* Security Guarantee */}
-            <div className="relative mt-8 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-zinc-500">
-              <Shield size={13} className="text-emerald-400" />
-              <span>AES-256 TLS Protected Session</span>
+            <div className="mt-8 flex items-center gap-2 text-[11px] font-medium text-zinc-500">
+              <Shield size={13} className="text-emerald-500" />
+              <span>TLS 1.3 Encrypted Session • OAuth2 &amp; HMAC-SHA256</span>
             </div>
           </div>
 
@@ -248,7 +238,7 @@ export default function LoginPage() {
                     type="text"
                     required
                     placeholder="dameerahmedghouri05@gmail.com"
-                    className="h-11 w-full rounded-xl border border-zinc-800 bg-[#121214] px-3.5 text-xs text-zinc-100 outline-none transition focus:border-emerald-500"
+                    className="h-11 w-full rounded-xl border border-white/[0.08] bg-[#09090b] px-3.5 text-xs text-zinc-100 outline-none transition focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/50"
                     value={form.username}
                     onChange={updateField('username')}
                     autoComplete="email"
@@ -264,7 +254,7 @@ export default function LoginPage() {
                     type="password"
                     required
                     placeholder="••••••••"
-                    className="h-11 w-full rounded-xl border border-zinc-800 bg-[#121214] px-3.5 text-xs text-zinc-100 outline-none transition focus:border-emerald-500"
+                    className="h-11 w-full rounded-xl border border-white/[0.08] bg-[#09090b] px-3.5 text-xs text-zinc-100 outline-none transition focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/50"
                     value={form.password}
                     onChange={updateField('password')}
                     autoComplete="current-password"
@@ -279,7 +269,7 @@ export default function LoginPage() {
                 )}
 
                 <button
-                  className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#10b981] hover:bg-[#059669] text-zinc-950 font-bold text-xs tracking-wide shadow-md transition active:scale-[0.98] disabled:opacity-50 mt-2 cursor-pointer"
+                  className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs tracking-wide shadow-[0_0_20px_rgba(16,185,129,0.25)] transition active:scale-[0.98] disabled:opacity-50 mt-2 cursor-pointer"
                   type="submit"
                   disabled={loading || googleLoading}
                 >
@@ -299,19 +289,19 @@ export default function LoginPage() {
 
               {/* Divider (Below Email/Password Form) */}
               <div className="flex items-center my-6">
-                <div className="flex-1 border-t border-zinc-800" />
+                <div className="flex-1 border-t border-white/[0.08]" />
                 <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
                   Or continue with
                 </span>
-                <div className="flex-1 border-t border-zinc-800" />
+                <div className="flex-1 border-t border-white/[0.08]" />
               </div>
 
-              {/* 🌟 GOOGLE SIGN-IN BUTTON (Placed underneath email/password form) */}
+              {/* 🌟 GOOGLE SIGN-IN BUTTON */}
               <button
                 type="button"
                 onClick={handleGoogleClick}
                 disabled={googleLoading || loading}
-                className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-zinc-700/80 bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 text-xs font-bold shadow-sm transition active:scale-[0.99] cursor-pointer disabled:opacity-50 hover:border-zinc-600"
+                className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-white/[0.08] bg-[#121214] hover:bg-[#18181b] text-zinc-200 text-xs font-bold shadow-sm transition active:scale-[0.99] cursor-pointer disabled:opacity-50 hover:border-white/[0.15]"
               >
                 {googleLoading ? (
                   <Loader2 size={16} className="animate-spin text-emerald-400" />

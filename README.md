@@ -1,139 +1,176 @@
-# EDS Engine (Unified Event Delivery Engine)
+# ⚡ WEDS Engine — Webhook Event Delivery & Routing System
 
-**A resilient, multi-tenant webhook ingestion, delivery, and real-time observability platform — full-stack overview.**
+<div align="center">
+
+![Docker](https://img.shields.io/badge/Docker-Ready-blue?logo=docker&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.109+-009688?logo=fastapi&logoColor=white)
+![Celery](https://img.shields.io/badge/Celery-Distributed_Workers-37814A?logo=celery&logoColor=white)
+![RabbitMQ](https://img.shields.io/badge/RabbitMQ-AMQP_Broker-FF6600?logo=rabbitmq&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-Rate_Limiter_%26_PubSub-DC382D?logo=redis&logoColor=white)
+![React](https://img.shields.io/badge/React_18-Vite_Tailwind-61DAFB?logo=react&logoColor=black)
+![License](https://img.shields.io/badge/License-MIT-yellow)
+
+**A high-throughput, resilient, multi-tenant Webhook Ingress Gateway, Pipeline Router, and Real-Time Telemetry Platform.**  
+*Engineered to solve the hardest challenges in event-driven microservice architectures: zero-data loss, burst rate-limiting, dynamic payload transformation, and dead-letter queue replay.*
+
+[Architecture](#-system-architecture) • [Features](#-core-capabilities) • [Quick Start](#-quick-start) • [Deep Dive](file:///home/dameer-ahmed/Documents/internship_project/PROJECT_DEEP_DIVE.md) • [Roadmap](#-next-gen-roadmap)
+
+</div>
 
 ---
 
-## 1. Executive Summary
+## 🚀 Overview
 
-EDS Engine is a production-grade webhook infrastructure platform. Instead of treating webhook delivery as a single synchronous HTTP call, it treats it as a first-class distributed workflow with explicit guarantees around **ingestion, persistence, retries, replay, security, and telemetry**.
+In production microservice ecosystems, relying on standard, synchronous webhook delivery leads to catastrophic failure: downstream target timeouts exhaust API threads, traffic spikes trigger rate-limiting bans, and failed network calls cause permanent data loss.
 
-The platform has two halves that this documentation set covers together:
-
-- **Backend** — FastAPI ingress, PostgreSQL system of record, RabbitMQ durable broker, Celery delivery workers, Redis Pub/Sub telemetry.
-- **Frontend** — a React + Vite + TypeScript dashboard (dark-modern theme) for live logs, project management, secret generation, and DLQ recovery, secured by JWT rotation and fraud-based account locking.
-
-See `ARCHITECTURE.md` for design rationale, `FLOW_DIAGRAMS.md` for visual system topology and sequence diagrams, and `FRONTEND.md` for the frontend component-level breakdown.
+**WEDS Engine** solves this by decoupling ingestion from delivery:
+1. **Instant Edge Ingestion**: Acknowledges incoming webhook hits (`GitHub`, `Stripe`, `Shopify`, `Twilio`, etc.) in `< 5ms` with `202 Accepted` while persisting payloads to durable disk-backed RabbitMQ queues.
+2. **Dual-Mode Filtering & Transformation**: Visual No-Code builder for operations teams and monospace JSON/Dictionary coding mode for developers.
+3. **Egress Protection & Circuit Breaker**: Token-Bucket rate limiting protecting downstream hosts and autonomous 30-second circuit breaking when receivers return `429` or `503`.
+4. **Resilient Retry State Machine**: AWS Full-Jitter Exponential Backoff retries that automatically failover to a Dead Letter Queue (DLQ).
+5. **Zero-Data Loss Operator Replay**: Interactive DLQ management console with instant error inspection and one-click replay.
 
 ---
 
-## 2. Problem Statement
+## 🏗️ System Architecture
 
-### 2.1 The Legacy Approach
+```mermaid
+flowchart LR
+    A[🐙 Inbound Webhook\nGitHub / Stripe / Shopify] -->|HTTP POST| B[⚡ FastAPI Gateway\nAuth & HMAC Verification]
+    B -->|202 Accepted| A
+    B -->|Durable Publish| C[(🐰 RabbitMQ\nDelivery Queue)]
+    B -->|Persist Event| D[(🐘 PostgreSQL\nSystem of Record)]
+    
+    C -->|Consume Task| E[⚙️ Celery Worker Fleet]
+    E -->|Check Rate Limit| F[(🔴 Redis\nToken Bucket)]
+    E -->|Circuit Breaker| G{Target Healthy?}
+    G -->|Yes| H[🌐 Target Endpoint\nCustomer API]
+    G -->|Tripped (429/503)| I[⏸️ Pause 30s]
+    
+    H -.->|Failed 5x Retries| J[(☠️ Dead Letter Queue\nDLQ Storage)]
+    J -.->|Operator One-Click Replay| C
+    
+    E -->|Publish Status| K[📡 Redis Pub/Sub]
+    K -->|Push Live Events| L[⚡ WebSocket Stream]
+    L --> M[💻 React Dark Console]
+```
 
-A naive, custom-built webhook receiver accepts a request and synchronously calls the downstream target inline. This fails predictably in production:
+---
 
-| Failure Mode | Root Cause | Consequence |
+## 🌟 Core Capabilities
+
+### 1. Dual-Mode Filter & Routing Engine
+- **Visual No-Code Builder (For Operations & Non-Tech Users)**: Configure rules via dropdowns across Body, Headers, or Query params with auto-discovered schema chips.
+- **Developer / JSON Coding Mode (For Engineers)**: Directly write or paste JSON rule dictionaries:
+  ```json
+  [
+    { "scope": "body", "property": "ref", "operator": "equals", "value": "refs/heads/main" },
+    { "scope": "body", "property": "data.object.amount", "operator": "greater_than", "value": "5000" }
+  ]
+  ```
+- Full operator suite: `equals`, `not_equals`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `regex`, `in`, `exists`, `is_not_empty`, `is_true`.
+
+### 2. Payload Mutation & Key Extraction
+- Map vendor-specific payloads to standard internal schemas using JSONPath tokens:
+  ```json
+  {
+    "branch": "$body.ref",
+    "author": "$body.head_commit.author.name",
+    "event_id": "$event_id",
+    "timestamp": "$timestamp"
+  }
+  ```
+
+### 3. Downstream Egress Rate Limiting & Circuit Breaking
+- Enforces outbound concurrency per target host (e.g., 10 requests / second) via Redis atomic counters.
+- **Autonomous Circuit Breaker**: If the downstream receiver responds with `429 Too Many Requests` or `503 Service Unavailable`, delivery to that host is paused for 30 seconds to prevent IP or account blocking.
+
+### 4. Zero-Data-Loss Dead Letter Queue (DLQ) & Manual Replay
+- Exhausted delivery tasks (default: 5 retries with AWS Full Jitter Backoff) are captured in the DLQ.
+- Complete error payloads, status codes, and network stack traces are visible in the dashboard.
+- Operators can trigger an atomic one-click replay back into the queue once target endpoints recover.
+
+### 5. Real-Time Telemetry Without Polling
+- Live WebSocket push stream backed by Redis Pub/Sub.
+- Live charts render latency waves, throughput peaks, and error metrics in real time without querying PostgreSQL.
+
+---
+
+## 📦 Technology Stack
+
+| Layer | Technology | Key Responsibility |
 |---|---|---|
-| Synchronous thread blocking | Handler waits on the downstream call before responding | Worker capacity collapses under load |
-| Downstream timeout cascades | A slow/hanging target holds the handler open | One bad target starves capacity for every tenant |
-| Unmonitored queue bloat | No real queue — just the OS socket backlog | Backpressure is invisible until the process falls over |
-| No payload replay controls | Failed payloads are logged to text files or dropped | A downstream outage becomes permanent data loss |
-| High polling overhead | Dashboards re-query the primary DB on a timer | Read load scales with open dashboards, not real activity |
-
-### 2.2 How EDS Engine Solves This
-
-- **Asynchronous decoupling** — ingress only authenticates, validates, persists, and acknowledges (`202 Accepted`). It never talks to the downstream target directly.
-- **RabbitMQ + Celery** — durable, disk-backed queueing and independently scalable delivery workers with exponential-backoff retries.
-- **Dead-Letter Queue (DLQ)** — retries that exhaust are quarantined, not dropped — fully inspectable and replayable by an operator.
-- **Redis Pub/Sub fan-out** — dashboards and live logs are pushed in real time, eliminating PostgreSQL polling entirely.
-- **JWT rotation + fraud lock** — the frontend silently refreshes access tokens and locks the account for 24 hours if a refresh token is reused (a classic token-theft signal).
+| **API & Ingress** | FastAPI (Python 3.11, Uvicorn) | Asynchronous ingress, HMAC validation, schema verification |
+| **Message Broker** | RabbitMQ (AMQP 0-9-1) | Durable queue buffering, backpressure isolation |
+| **Worker Fleet** | Celery | Outbound HTTP delivery, exponential backoff, circuit breaking |
+| **Rate Limit & Cache** | Redis 7 (Alpine) | Token-bucket rate limiter, circuit keys, Pub/Sub telemetry |
+| **System of Record** | PostgreSQL 15 + Alembic | Multi-tenant accounts, project workspaces, audit logs |
+| **Frontend UI** | React 18 + Vite + Tailwind CSS | High-density dark console, live WebSockets, dual-mode editors |
+| **Icons & Motion** | Lucide React + Framer Motion | Smooth transitions, responsive layout |
+| **Orchestration** | Docker Compose | One-command full-stack containerization |
 
 ---
 
-## 3. Technology Matrix
+## ⚡ Quick Start
 
-| Layer | Technology | Primary Responsibility |
-|---|---|---|
-| API & Ingress | FastAPI (Python) | Auth, signature verification, validation, persistence, `202 Accepted` |
-| Message Broker | RabbitMQ | Durable queueing of delivery tasks |
-| Async Workers | Celery | Outbound delivery, retry/backoff state machine, DLQ hand-off |
-| Telemetry Bus | Redis Pub/Sub | Fan-out of log/metric events to connected dashboards |
-| System of Record | PostgreSQL | Companies, projects, events, logs, DLQ — multi-tenant scoped |
-| UI Dashboard | React + Vite + TypeScript | Live logs, metrics, project CRUD, DLQ recovery, auth |
-| State Management | Zustand | Global auth/session state (persisted) |
-| Animation | Framer Motion | Page transitions, card stagger, micro-interactions |
-| Runtime Orchestration | Docker Compose | Single-command local/prod-parity deployment |
+### Prerequisites
+- [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/) installed.
 
----
-
-## 4. Quick Start
-
-### 4.1 Backend
-
+### 1. Clone & Run with Docker Compose
 ```bash
-# 1. Start RabbitMQ and Redis
-docker run -d -p 5672:5672 -p 15672:15672 --name my-rabbitmq rabbitmq:3-management
-docker run -d -p 6379:6379 --name my-redis redis:alpine
+git clone https://github.com/dameerahmedghouri/internship_project.git
+cd internship_project
 
-# 2. Backend server
-cd backend
-python -m venv .venv
-source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-alembic upgrade head
-python run.py
-
-# 3. Celery worker (separate shell)
-celery -A app.services.celery_worker.celery_app worker --loglevel=info
-```
-
-### 4.2 Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Dev server runs on `http://localhost:5173`.
-
-Environment variables (`frontend/.env`):
-
-```env
-VITE_API_URL=http://localhost:8000
-VITE_WS_URL=ws://localhost:8000
-```
-
-### 4.3 One-Command Full Stack (Recommended)
-
-```bash
+# Launch all 6 services with health checks
 docker compose up -d --build
 ```
 
-### 4.4 Default Port Mappings
+### 2. Verify Running Containers
+```bash
+docker compose ps
+```
+All containers will be online:
+- `webhook_frontend` → `http://localhost:80` (React Console)
+- `webhook_backend` → `http://localhost:8000` (FastAPI Swagger Docs at `/docs`)
+- `webhook_rabbitmq` → `http://localhost:15672` (RabbitMQ Management UI)
+- `webhook_postgres` → `localhost:5432` (PostgreSQL Database)
+- `webhook_redis` → `localhost:6379` (Redis Cache & Pub/Sub)
+- `webhook_celery_worker` → Asynchronous Background Worker Fleet
 
-| Service | URL | Purpose |
+### 3. Open the Console
+Navigate to [http://localhost](http://localhost) in your browser.
+Default test credentials:
+- **Email**: `dameer@example.com`
+- **Password**: *(your configured account password)*
+
+---
+
+## 🛠️ API Endpoints Summary
+
+| Method | Endpoint | Description |
 |---|---|---|
-| Frontend Dashboard | `http://localhost:5173` (dev) / `3000` (container) | Live logs, metrics, DLQ, project management |
-| FastAPI / Swagger | `http://localhost:8000/docs` | Interactive API documentation |
-| RabbitMQ Management UI | `http://localhost:15672` | Queue depth, consumer, broker health |
-| PostgreSQL | `localhost:5432` | Direct DB access for operators/migrations |
-| Redis | `localhost:6379` | Pub/Sub telemetry bus |
+| `POST` | `/v1/github/webhook/{project_id}` | GitHub dedicated ingress endpoint with HMAC validation |
+| `POST` | `/v1/hooks/{project_id}` | Multi-provider router endpoint (Stripe, Shopify, Twilio, Slack) |
+| `POST` | `/v1/source/{event_config_id}` | Direct inbound endpoint for a single connection rule |
+| `GET` | `/v1/projects/{project_id}/logs` | Paginated live delivery logs with filtering |
+| `GET` | `/v1/dlq?project_id={id}` | Retrieve quarantined Dead Letter Queue messages |
+| `POST` | `/v1/dlq/{event_id}/replay` | Atomic one-click replay from DLQ back to RabbitMQ |
+| `WS` | `/ws/logs/{project_id}` | Real-time WebSocket event stream |
 
 ---
 
-## 5. Required Backend Endpoints (Frontend Integration Contract)
+## 🔮 Next-Gen Roadmap
 
-```
-POST /auth/login                       → { access_token, company_id, company_name, email } + httpOnly refresh_token cookie
-POST /auth/refresh                     → { access_token }  (403 + "block" message on token reuse)
-GET  /v1/projects/                     → Project[]
-POST /v1/projects/Create               → Project
-GET  /api/dlq/messages?page=X&limit=20 → paginated DLQ entries
-POST /api/dlq/{id}/replay              → re-enqueues a DLQ entry
-WS   /ws/logs/{project_id}             → { id, timestamp, level, message, source?, metadata? }
-```
-
-CORS must allow the frontend origin with `credentials: true` (the refresh token travels as an httpOnly cookie).
+- [x] **Phase 1**: Ingress Gateway, RabbitMQ queue buffering, Celery worker fleet, DLQ replay, and Dual-Mode rule builder.
+- [ ] **Phase 2 (Edge Proxy & WASM)**: Global edge reverse proxy with WebAssembly (WASM) plugin runtimes for custom sub-millisecond transforms.
+- [ ] **Phase 3 (Enterprise Event Mesh)**: Apache Kafka / Redpanda streaming connector for 100,000+ events/sec and OpenTelemetry distributed tracing (`traceparent`).
+- [ ] **Phase 4 (AI Self-Healing)**: LLM-assisted schema drift auto-repair and predictive rate-limiting to prevent downstream 429 errors proactively.
 
 ---
 
-## 6. Documentation Index
+## 👨‍💻 Author
 
-| File | Contents |
-|---|---|
-| `README.md` | This file — overview, quick start, tech matrix |
-| `ARCHITECTURE.md` | Backend + frontend design rationale, security model, DLQ protocol |
-| `FLOW_DIAGRAMS.md` | Mermaid diagrams — topology, webhook lifecycle, telemetry, auth flow |
-| `FRONTEND.md` | Frontend structure, page-by-page breakdown, component contracts, theme |
+**Dameer Ahmed Ghouri**  
+- **LinkedIn**: [linkedin.com/in/dameer-ahmed](https://linkedin.com)  
+- **GitHub**: [github.com/dameerahmedghouri](https://github.com/dameerahmedghouri)  
+- **Project**: Flagship Internship Engineering Project 

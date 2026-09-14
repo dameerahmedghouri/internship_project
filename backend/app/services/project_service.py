@@ -56,6 +56,12 @@ def normalize_event_config_payload(event: Any) -> Dict[str, Any]:
     if filters is not None:
         metadata["filters"] = filters
 
+    # EDS Enterprise Metadata fields
+    for field_name in ("rate_limit", "auth", "transform", "delay", "retry_policy", "destination_name", "destination_type"):
+        val = _get_value(event, field_name)
+        if val is not None:
+            metadata[field_name] = val
+
     return {
         "event_type": normalized_event_type,
         "target_url": candidate_urls[0] if candidate_urls else "",
@@ -117,8 +123,11 @@ async def refresh_project_cache(project_id: int, db_session, redis_client=None) 
     for ec in event_configs:
         event_configs_map[ec.event_type] = {
             "id": ec.id,
+            "event_type": ec.event_type,
             "target_url": ec.target_url,
             "metadata_json": ec.metadata_json,
+            "payload_keys": ec.payload_keys,
+            "payload_types": ec.payload_types,
             "filters": getattr(ec, "filters", None),
             "is_active": ec.is_active
         }
@@ -158,4 +167,97 @@ async def refresh_project_cache(project_id: int, db_session, redis_client=None) 
                     pass
 
     return redis_payload
+
+
+def extract_discovered_keys(obj: Any, prefix: str = "") -> list:
+    """
+    Recursively extracts dot-notated paths and their data types from arbitrary JSON payloads.
+    Example:
+      {"ref": "refs/heads/main", "repository": {"name": "core-backend"}}
+      -> [{"key": "ref", "label": "ref", "type": "string"}, {"key": "repository.name", "label": "repository.name", "type": "string"}]
+    """
+    keys = []
+    if not isinstance(obj, dict):
+        return keys
+
+    for k, v in obj.items():
+        if not isinstance(k, str) or not k.strip():
+            continue
+        clean_key = k.strip()
+        full_path = f"{prefix}.{clean_key}" if prefix else clean_key
+
+        if isinstance(v, dict) and v:
+            keys.extend(extract_discovered_keys(v, full_path))
+        else:
+            val_type = "string"
+            if isinstance(v, bool):
+                val_type = "boolean"
+            elif isinstance(v, (int, float)):
+                val_type = "number"
+            elif isinstance(v, list):
+                val_type = "array"
+                if v and isinstance(v[0], dict):
+                    keys.extend(extract_discovered_keys(v[0], f"{full_path}.0"))
+            elif v is None:
+                val_type = "null"
+
+            keys.append({
+                "key": full_path,
+                "label": full_path,
+                "type": val_type
+            })
+    return keys
+
+
+async def auto_learn_event_schema(event_config_id: Optional[int], payload: Any, project_id: Optional[int] = None):
+    """
+    Background Task: Automatically discovers new JSON keys from live incoming webhook hits
+    and merges them into EventConfig metadata & schema without blocking the gateway.
+    """
+    if not isinstance(payload, dict):
+        return
+
+    new_discovered = extract_discovered_keys(payload)
+    if not new_discovered:
+        return
+
+    from database import get_db
+    from app.models.event_config import EventConfig
+
+    try:
+        async for db_session in get_db():
+            target_ec = None
+            if event_config_id:
+                target_ec = await db_session.get(EventConfig, event_config_id)
+            elif project_id:
+                res = await db_session.execute(
+                    select(EventConfig).where(EventConfig.project_id == project_id, EventConfig.is_active == True)
+                )
+                target_ec = res.scalars().first()
+
+            if not target_ec:
+                break
+
+            meta = dict(target_ec.metadata_json or {})
+            existing_discovered = list(meta.get("discovered_keys") or [])
+            existing_key_names = {item.get("key") for item in existing_discovered if isinstance(item, dict)}
+
+            updated = False
+            for item in new_discovered:
+                if item["key"] not in existing_key_names:
+                    existing_discovered.append(item)
+                    existing_key_names.add(item["key"])
+                    updated = True
+
+            if updated:
+                meta["discovered_keys"] = existing_discovered
+                target_ec.metadata_json = meta
+                target_ec.payload_keys = [k["key"] for k in existing_discovered]
+                target_ec.payload_types = [k["type"] for k in existing_discovered]
+                await db_session.commit()
+                logger.info("Auto-learned %d schema keys for EventConfig #%d", len(existing_discovered), target_ec.id)
+            break
+    except Exception as err:
+        logger.warning("Auto-learn schema background task skipped for config #%s: %s", event_config_id, err)
+
 

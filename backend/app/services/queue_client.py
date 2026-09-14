@@ -1,4 +1,5 @@
-from  app.services.celery_worker import celery_app
+from typing import Optional, List, Dict, Any
+from app.services.celery_worker import celery_app
 import json
 import logging
 import time
@@ -183,7 +184,7 @@ class RabbitMQManager:
         """
         return await self._http_get_message_count(self.main_queue_name)
 
-    async def peek_dlq_messages(self, limit: int = 100) -> list:
+    async def peek_dlq_messages(self, limit: int = 100, project_id: Optional[int] = None) -> list:
         """
         Fetches REAL messages directly from RabbitMQ Dead Letter Queue without destroying them.
 
@@ -201,7 +202,13 @@ class RabbitMQManager:
             if queue_count == 0:
                 return []
 
-            inspect_count = min(queue_count if queue_count > 0 else limit, limit)
+            # If filtering for a specific project, scan deeper up to 3500 messages so items
+            # buried behind other tenants or test targets are not missed.
+            if project_id is not None:
+                inspect_count = min(queue_count if queue_count > 0 else 3500, 3500)
+            else:
+                inspect_count = min(queue_count if queue_count > 0 else limit, limit)
+
             raw_messages = []  # hold drained AMQP messages before processing
 
             # ── PHASE 1: DRAIN messages off the queue head into local memory ──────────
@@ -330,7 +337,12 @@ class RabbitMQManager:
                     except Exception as nack_err:
                         logger.warning("Failed to nack DLQ message back: %s", nack_err)
 
-            return messages_data
+            if project_id is not None:
+                messages_data = [m for m in messages_data if str(m.get("project_id")) == str(project_id)]
+
+            # Sort newest messages first so latest failed events are immediately visible
+            messages_data.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+            return messages_data[:limit]
 
         except Exception as err:
             logger.error("Failed to peek RabbitMQ DLQ messages: %s", err)

@@ -869,7 +869,7 @@ export default function LogsPage({ projectId, embedded = false }) {
               <div className="rounded-xl border border-purple-500/30 bg-purple-500/10 p-3 text-xs text-purple-300">
                 <div className="font-bold flex items-center gap-1.5 mb-1">
                   <Filter className="h-3.5 w-3.5" />
-                  Hookdeck Filter Rule Triggered
+                  EDS Filter Rule Triggered
                 </div>
                 <div className="font-mono text-[11px] text-purple-200/90">
                   {selectedLog.error_message || 'Payload did not match configured filter rules. Event was safely logged and not forwarded to downstream target.'}

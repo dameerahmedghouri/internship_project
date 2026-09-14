@@ -94,6 +94,8 @@ async def get_company_aggregated_metrics(
             func.count(WebhookLog.id).label("total"),
             func.sum(case((WebhookLog.status == WebhookStatus.SUCCESS, 1), else_=0)).label("successes"),
             func.sum(case((WebhookLog.status == WebhookStatus.FAILED, 1), else_=0)).label("failures"),
+            func.sum(case((WebhookLog.status == WebhookStatus.PENDING, 1), else_=0)).label("pending"),
+            func.sum(case((WebhookLog.status == WebhookStatus.FILTERED, 1), else_=0)).label("filtered"),
             func.avg(WebhookLog.processing_duration_ms).label("avg_latency")
         )
         .join(WebhookEvent, WebhookLog.event_id == WebhookEvent.event_id, isouter=True)
@@ -106,10 +108,14 @@ async def get_company_aggregated_metrics(
     agg_res = await db.execute(agg_stmt)
     agg_row = agg_res.fetchone()
 
+    pending_count_24h = 0
+    filtered_count_24h = 0
     if agg_row:
         total_webhooks_24h = agg_row.total or 0
         success_count_24h = agg_row.successes or 0
         failed_count_24h = agg_row.failures or 0
+        pending_count_24h = agg_row.pending or 0
+        filtered_count_24h = agg_row.filtered or 0
         avg_latency_ms = round(float(agg_row.avg_latency or 0.0), 2)
 
     # Real latency values for percentile calculation
@@ -133,43 +139,27 @@ async def get_company_aggregated_metrics(
     # 3. Calculate total DLQ items across company projects
     total_dlq_count = 0
     try:
-        raw_dlq = await rabbitmq_manager.peek_dlq_messages(limit=250)
-        proj_id_set = set(project_ids)
-        
-        evt_res = await db.execute(
-            select(WebhookEvent.event_id, WebhookEvent.project_id)
-            .where(WebhookEvent.project_id.in_(project_ids))
-        )
-        evt_map = {row[0]: row[1] for row in evt_res.fetchall()}
-
-        for msg in raw_dlq:
-            pid = msg.get("project_id")
-            if not pid:
-                eid = msg.get("event_id")
-                if eid and eid in evt_map:
-                    pid = evt_map[eid]
-            if pid and int(pid) in proj_id_set:
-                total_dlq_count += 1
+        total_dlq_count = await rabbitmq_manager.get_dlq_message_count()
     except Exception as e:
         logger.warning(f"Error calculating company DLQ count: {e}")
 
-    # 4. Build 24h Hourly Throughput Series
+    # 4. Build 24h Hourly Throughput Series (Dual series: Delivered vs Pending)
     throughput_series = []
     series_stmt = (
         select(
             func.date_trunc('hour', WebhookLog.created_at).label("hour_bucket"),
             func.count(WebhookLog.id).label("total"),
             func.sum(case((WebhookLog.status == WebhookStatus.SUCCESS, 1), else_=0)).label("successes"),
-            func.sum(case((WebhookLog.status == WebhookStatus.FAILED, 1), else_=0)).label("failures")
+            func.sum(case((WebhookLog.status == WebhookStatus.FAILED, 1), else_=0)).label("failures"),
+            func.sum(case((WebhookLog.status == WebhookStatus.PENDING, 1), else_=0)).label("pending"),
+            func.sum(case((WebhookLog.status == WebhookStatus.FILTERED, 1), else_=0)).label("filtered"),
         )
-        .join(WebhookEvent, WebhookLog.event_id == WebhookEvent.event_id, isouter=True)
-        .join(EventConfig, WebhookLog.event_config_id == EventConfig.id, isouter=True)
         .where(
-            proj_filter,
-            WebhookLog.created_at >= twenty_four_hours_ago
+            WebhookLog.company_id == current_company.id,
+            WebhookLog.created_at >= last_24h,
         )
-        .group_by("hour_bucket")
-        .order_by("hour_bucket")
+        .group_by(func.date_trunc('hour', WebhookLog.created_at))
+        .order_by(func.date_trunc('hour', WebhookLog.created_at).asc())
     )
     series_res = await db.execute(series_stmt)
     series_rows = series_res.fetchall()
@@ -178,7 +168,9 @@ async def get_company_aggregated_metrics(
         row.hour_bucket.strftime("%Y-%m-%dT%H:00:00Z"): {
             "total": row.total or 0,
             "success": row.successes or 0,
-            "failed": row.failures or 0
+            "failed": row.failures or 0,
+            "pending": row.pending or 0,
+            "filtered": row.filtered or 0,
         }
         for row in series_rows if row.hour_bucket
     }
@@ -186,19 +178,24 @@ async def get_company_aggregated_metrics(
     for i in range(23, -1, -1):
         h_time = (now - timedelta(hours=i)).replace(minute=0, second=0, microsecond=0)
         h_key = h_time.strftime("%Y-%m-%dT%H:00:00Z")
-        data = bucket_map.get(h_key, {"total": 0, "success": 0, "failed": 0})
+        data = bucket_map.get(h_key, {"total": 0, "success": 0, "failed": 0, "pending": 0, "filtered": 0})
         throughput_series.append({
             "timestamp": h_key,
             "label": h_time.strftime("%H:00"),
             "total": data["total"],
             "success": data["success"],
-            "failed": data["failed"]
+            "delivered": data["success"],
+            "failed": data["failed"],
+            "pending": data["pending"],
+            "filtered": data["filtered"],
         })
 
     return {
         "total_webhooks_24h": total_webhooks_24h,
         "successful_count": success_count_24h,
         "failed_count": failed_count_24h,
+        "pending_count": pending_count_24h,
+        "filtered_count": filtered_count_24h,
         "success_rate_pct": success_rate_pct,
         "failure_rate_pct": failure_rate_pct,
         "avg_latency_ms": avg_latency_ms,

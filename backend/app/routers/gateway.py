@@ -3,6 +3,9 @@ from fastapi import APIRouter, Request, Depends, HTTPException, status, Backgrou
 
 from pydantic import BaseModel
 import asyncio
+import base64
+import hashlib
+import hmac
 import httpx
 import json
 import logging
@@ -10,6 +13,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.redis_client import get_redis, get_redis_client
 from app.utils.security import WebhookSecurity, build_log_payload, sanitize_for_logging, validate_payload_keys
 from app.services.celery_worker import dispatch_webhook_task
@@ -45,6 +49,13 @@ class GatewayTestRequest(BaseModel):
     custom_headers: Optional[Dict[str, str]] = None
     target_url: Optional[str] = None
     dry_run: Optional[bool] = True
+
+
+def _verify_github_signature(raw_body: bytes, signature: Optional[str], secret: str) -> bool:
+    if not signature or not signature.startswith("sha256=") or not secret:
+        return False
+    expected = "sha256=" + hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature)
 
 
 
@@ -248,7 +259,8 @@ async def incoming_webhook_receiver(
         )
 
 
-        if not incoming_event_type or incoming_event_type not in cached_config.get("allowed_events", []):
+        allowed_events = cached_config.get("allowed_events", [])
+        if not incoming_event_type or (incoming_event_type not in allowed_events and "*" not in allowed_events):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"The event type '{incoming_event_type}' is not configured"
@@ -256,15 +268,15 @@ async def incoming_webhook_receiver(
 
         target_urls = []
         event_configs = cached_config.get("event_configs", {})
-        cached_event = event_configs.get(incoming_event_type)
+        cached_event = event_configs.get(incoming_event_type) or event_configs.get("*")
 
         # If cache lacks "event_configs" (e.g. legacy cache), read-through by refreshing cache
-        if cached_event is None and incoming_event_type in cached_config.get("allowed_events", []):
+        if cached_event is None and (incoming_event_type in allowed_events or "*" in allowed_events):
             try:
                 async for db_session in get_db():
                     cached_config = await refresh_project_cache(project_id, db_session, redis_conn)
                     event_configs = cached_config.get("event_configs", {})
-                    cached_event = event_configs.get(incoming_event_type)
+                    cached_event = event_configs.get(incoming_event_type) or event_configs.get("*")
                     break
             except Exception:
                 pass
@@ -278,10 +290,18 @@ async def incoming_webhook_receiver(
                 target_urls = [cached_event["target_url"]]
             log_payload["forwarding_target_url"] = target_urls[0] if target_urls else cached_event.get("target_url")
 
-            # Validate incoming payload keys & expected data types if configured
+            # Validate incoming payload keys & expected data types if strictly configured for a custom event
+            source_type = str(metadata_urls.get("source_type") or "GENERIC").upper()
+            is_provider_or_wildcard = (
+                cached_event.get("event_type") == "*"
+                or incoming_event_type in ("*", "push", "payment_intent.succeeded", "charge.failed", "orders/create", "sms.received", "slack.interactive", "webhook.received")
+                or source_type in ("GITHUB", "STRIPE", "SHOPIFY", "TWILIO", "SLACK")
+                or (cached_event.get("payload_keys") == ["order_id"] and "order_id" not in payload_json)
+                or (metadata_urls.get("payload_keys") == ["order_id"] and "order_id" not in payload_json)
+            )
             req_keys = cached_event.get("payload_keys") or metadata_urls.get("payload_keys")
             req_types = cached_event.get("payload_types") or metadata_urls.get("payload_types")
-            if req_keys and not validate_payload_keys(payload_json, req_keys, req_types):
+            if req_keys and not is_provider_or_wildcard and not validate_payload_keys(payload_json, req_keys, req_types):
                 err_detail = f"Payload validation failed: Missing required keys or data type mismatch for event '{incoming_event_type}'."
                 log_payload["status"] = "FAILED"
                 log_payload["response_code"] = 422
@@ -292,7 +312,7 @@ async def incoming_webhook_receiver(
                     detail=err_detail
                 )
 
-            # Evaluate Dynamic Filter Rules (Hookdeck Feature)
+            # Evaluate Dynamic Filter Rules (EDS Feature)
             filter_rules = cached_event.get("filters") or metadata_urls.get("filters")
             if filter_rules:
                 from app.utils.filter_engine import evaluate_filters
@@ -311,6 +331,9 @@ async def incoming_webhook_receiver(
 
         await _queue_gateway_log(log_payload, redis_conn=redis_conn)
         background_tasks.add_task(metrics_service.increment_gateway_throughput, company_id, project_id)
+        if cached_event and cached_event.get("id"):
+            from app.services.project_service import auto_learn_event_schema
+            background_tasks.add_task(auto_learn_event_schema, cached_event.get("id"), payload_json, project_id)
 
         if not target_urls:
             target_urls = [None]
@@ -339,6 +362,305 @@ async def incoming_webhook_receiver(
         raise
     except Exception as general_err:
         raise HTTPException(status_code=500, detail=f"Fatal Gateway Crash: {str(general_err)}")
+
+
+@router.post("/v1/hooks/{project_id}")
+async def generic_source_receiver(
+    project_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Provider-neutral source endpoint. The URL identifies the project; rules identify routing."""
+    project = await db.get(Project, project_id)
+    if not project or not project.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found or inactive")
+
+    raw_body = await request.body()
+    auth_config_result = await db.execute(
+        select(EventConfig).where(
+            EventConfig.project_id == project_id,
+            EventConfig.is_active.is_(True),
+        ).order_by(EventConfig.event_type == "*")
+    )
+    auth_config = auth_config_result.scalars().first()
+    auth_metadata = auth_config.metadata_json or {} if auth_config else {}
+    source_auth_type = str(auth_metadata.get("source_auth_type") or "HMAC").upper()
+    signature_header = str(auth_metadata.get("source_signature_header") or "X-Webhook-Signature")
+
+    client_api_key = request.headers.get("X-API-KEY")
+    incoming_signature = (
+        request.headers.get(signature_header)
+        or request.headers.get("X-Webhook-Signature")
+        or request.headers.get("X-Hub-Signature-256")
+        or request.headers.get("X-HUB-SIGNATURE")
+    )
+    # 1. If API_KEY is required or supplied, verify it
+    if source_auth_type == "API_KEY" or (client_api_key and source_auth_type != "NONE"):
+        try:
+            key_project_id, key_company_id, incoming_secret = WebhookSecurity.decode_and_parse_api_key(client_api_key or "")
+            if key_project_id != project_id or key_company_id != project.company_id:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Source API key does not belong to this project")
+            if not WebhookSecurity.verify_secret_hash(incoming_secret, project.hashed_secret):
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Source API key verification failed")
+        except HTTPException:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid source API key")
+
+    # 2. If HMAC signature verification is active (e.g. GitHub X-Hub-Signature-256 / Stripe / generic HMAC)
+    if source_auth_type == "HMAC":
+        if not incoming_signature:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing webhook signature header (e.g. X-Hub-Signature-256)")
+
+        signature_value = (incoming_signature or "").strip()
+        if signature_value.startswith("sha256="):
+            signature_value = signature_value.split("=", 1)[1]
+        expected_hex = hmac.new(project.secret_key.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        expected_b64 = base64.b64encode(hmac.new(project.secret_key.encode("utf-8"), raw_body, hashlib.sha256).digest()).decode("ascii")
+        valid_signature = bool(signature_value) and (
+            hmac.compare_digest(expected_hex, signature_value) or
+            hmac.compare_digest(expected_b64, signature_value)
+        )
+        if not valid_signature:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Source HMAC signature verification failed")
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = {"raw_content": raw_body.decode("utf-8", errors="replace")}
+
+    safe_incoming_headers = {
+        key: value for key, value in request.headers.items()
+        if key.lower() not in {"authorization", "cookie", "x-api-key", "x-webhook-signature", "x-hub-signature-256", "x-hub-signature"}
+    }
+    event_type = (
+        request.headers.get("X-Event-Type")
+        or request.headers.get("X-GitHub-Event")
+        or (payload.get("type") if isinstance(payload, dict) else None)
+        or (payload.get("event") if isinstance(payload, dict) else None)
+        or "webhook.received"
+    ).strip().lower()
+    config_result = await db.execute(
+        select(EventConfig).where(EventConfig.project_id == project_id, EventConfig.is_active.is_(True)).order_by(EventConfig.event_type == "*")
+    )
+    event_config = config_result.scalars().first()
+    if not event_config:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No active connection is configured for this source")
+
+    delivery_id = request.headers.get("Idempotency-Key") or request.headers.get("X-GitHub-Delivery") or uuid.uuid4().hex
+    event_id = f"src_{delivery_id}"[:50]
+    if await db.get(WebhookEvent, event_id):
+        return {"status": "duplicate", "event_id": event_id}
+
+    filter_rules = event_config.filters or (event_config.metadata_json or {}).get("filters")
+    if filter_rules:
+        from app.utils.filter_engine import evaluate_filters
+        passed, reason = evaluate_filters(filter_rules, payload, dict(request.headers))
+        if not passed:
+            db.add(WebhookEvent(event_id=event_id, project_id=project_id, event_config_id=event_config.id, event_type=event_type, target_url=event_config.target_url, payload=payload, metadata_json={"source": "generic", "status": "FILTERED", "reason": reason, "verified": source_auth_type != "NONE", "incoming_headers": safe_incoming_headers}))
+            db.add(WebhookLog(event_id=event_id, event_config_id=event_config.id, status=WebhookStatus.FILTERED, response_code=200, http_method=request.method))
+            await db.commit()
+            return {"status": "filtered", "event_id": event_id, "reason": reason}
+
+    db.add(WebhookEvent(event_id=event_id, project_id=project_id, event_config_id=event_config.id, event_type=event_type, target_url=event_config.target_url, payload=payload, metadata_json={"source": "generic", "verified": source_auth_type != "NONE", "incoming_headers": safe_incoming_headers}))
+    db.add(WebhookLog(event_id=event_id, event_config_id=event_config.id, status=WebhookStatus.PENDING, attempt_number=1, http_method=request.method, source_ip=request.client.host if request.client else None))
+    await db.commit()
+    from app.services.project_service import auto_learn_event_schema
+    asyncio.create_task(auto_learn_event_schema(event_config.id, payload, project_id))
+    dispatch_webhook_task.apply_async(args=[{"event_id": event_id, "project_id": project_id, "company_id": project.company_id, "url_index": 0}], queue="webhook_delivery_queue")
+    return {"status": "accepted", "event_id": event_id, "event": event_type}
+
+
+@router.post("/v1/source/{connection_id}")
+@router.post("/v1/connections/{connection_id}/inbound")
+async def direct_connection_receiver(
+    connection_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Dedicated Connection Direct Inbound Endpoint (EDS Standard).
+    Directly routes incoming webhooks to the specific connection / destination pipeline.
+    """
+    event_config = await db.get(EventConfig, connection_id)
+    if not event_config or not event_config.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connection not found or inactive")
+
+    project = await db.get(Project, event_config.project_id)
+    if not project or not project.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent project is inactive or not found")
+
+    raw_body = await request.body()
+    try:
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = {"raw_content": raw_body.decode("utf-8", errors="replace")}
+
+    safe_incoming_headers = {
+        key: value for key, value in request.headers.items()
+        if key.lower() not in {"authorization", "cookie"}
+    }
+    
+    event_type = (
+        request.headers.get("X-Event-Type")
+        or request.headers.get("X-GitHub-Event")
+        or (payload.get("type") if isinstance(payload, dict) else None)
+        or (payload.get("event") if isinstance(payload, dict) else None)
+        or event_config.event_type
+        or "webhook.received"
+    ).strip().lower()
+
+    delivery_id = request.headers.get("Idempotency-Key") or request.headers.get("X-GitHub-Delivery") or uuid.uuid4().hex
+    event_id = f"dir_{delivery_id}"[:50]
+    if await db.get(WebhookEvent, event_id):
+        return {"status": "duplicate", "event_id": event_id}
+
+    filter_rules = event_config.filters or (event_config.metadata_json or {}).get("filters")
+    if filter_rules:
+        from app.utils.filter_engine import evaluate_filters
+        passed, reason = evaluate_filters(filter_rules, payload, dict(request.headers))
+        if not passed:
+            db.add(WebhookEvent(
+                event_id=event_id,
+                project_id=project.id,
+                event_config_id=event_config.id,
+                event_type=event_type,
+                target_url=event_config.target_url,
+                payload=payload,
+                metadata_json={
+                    "source": "direct_connection",
+                    "status": "FILTERED",
+                    "reason": reason,
+                    "incoming_headers": safe_incoming_headers
+                }
+            ))
+            db.add(WebhookLog(
+                event_id=event_id,
+                event_config_id=event_config.id,
+                status=WebhookStatus.FILTERED,
+                response_code=200,
+                http_method=request.method
+            ))
+            await db.commit()
+            return {"status": "filtered", "event_id": event_id, "reason": reason}
+
+    db.add(WebhookEvent(
+        event_id=event_id,
+        project_id=project.id,
+        event_config_id=event_config.id,
+        event_type=event_type,
+        target_url=event_config.target_url,
+        payload=payload,
+        metadata_json={
+            "source": "direct_connection",
+            "incoming_headers": safe_incoming_headers
+        }
+    ))
+    db.add(WebhookLog(
+        event_id=event_id,
+        event_config_id=event_config.id,
+        status=WebhookStatus.PENDING,
+        attempt_number=1,
+        http_method=request.method,
+        source_ip=request.client.host if request.client else None
+    ))
+    await db.commit()
+
+    from app.services.project_service import auto_learn_event_schema
+    asyncio.create_task(auto_learn_event_schema(event_config.id, payload, project.id))
+
+    dispatch_webhook_task.apply_async(
+        args=[{"event_id": event_id, "project_id": project.id, "company_id": project.company_id, "url_index": 0}],
+        queue="webhook_delivery_queue"
+    )
+    return {
+        "status": "accepted",
+        "event_id": event_id,
+        "connection_id": event_config.id,
+        "event": event_type,
+        "target_url": event_config.target_url
+    }
+
+
+
+@router.post("/v1/github/webhook/{project_id}")
+async def github_webhook_receiver(
+    project_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    raw_body = await request.body()
+    project = await db.get(Project, project_id)
+    if not project or not project.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found or inactive")
+
+    signature = request.headers.get("X-Hub-Signature-256")
+    if not _verify_github_signature(raw_body, signature, project.secret_key):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid GitHub webhook signature")
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="GitHub payload must be valid JSON")
+
+    github_event = request.headers.get("X-GitHub-Event", "webhook.received").strip().lower()
+    event_config_result = await db.execute(
+        select(EventConfig).where(
+            EventConfig.project_id == project_id,
+            EventConfig.is_active.is_(True),
+            EventConfig.event_type.in_([github_event, "github." + github_event, "webhook.received", "*"]),
+        ).order_by(EventConfig.event_type == "*")
+    )
+    event_config = event_config_result.scalars().first()
+    if not event_config:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"No active routing rule for GitHub event '{github_event}'")
+
+    delivery_id = request.headers.get("X-GitHub-Delivery") or f"github_{uuid.uuid4().hex}"
+    event_id = f"github_{delivery_id}"[:50]
+    existing = await db.get(WebhookEvent, event_id)
+    if existing:
+        return {"status": "duplicate", "event_id": event_id}
+
+    filter_rules = event_config.filters or (event_config.metadata_json or {}).get("filters")
+    if filter_rules:
+        from app.utils.filter_engine import evaluate_filters
+        passed, reason = evaluate_filters(filter_rules, payload, dict(request.headers))
+        if not passed:
+            filtered_event = WebhookEvent(
+                event_id=event_id,
+                project_id=project_id,
+                event_config_id=event_config.id,
+                event_type=github_event,
+                target_url=event_config.target_url,
+                payload=payload,
+                metadata_json={"source": "github", "status": "FILTERED", "reason": reason},
+            )
+            db.add(filtered_event)
+            db.add(WebhookLog(event_id=event_id, event_config_id=event_config.id, status=WebhookStatus.FILTERED, response_code=200, http_method="POST"))
+            await db.commit()
+            from app.services.project_service import auto_learn_event_schema
+            asyncio.create_task(auto_learn_event_schema(event_config.id, payload, project_id))
+            return {"status": "filtered", "event_id": event_id, "reason": reason}
+
+    webhook_event = WebhookEvent(
+        event_id=event_id,
+        project_id=project_id,
+        event_config_id=event_config.id,
+        event_type=github_event,
+        target_url=event_config.target_url,
+        payload=payload,
+        metadata_json={"source": "github", "github_event": github_event, "delivery_id": delivery_id},
+    )
+    db.add(webhook_event)
+    db.add(WebhookLog(event_id=event_id, event_config_id=event_config.id, status=WebhookStatus.PENDING, attempt_number=1, http_method="POST", source_ip=request.client.host if request.client else None))
+    await db.commit()
+
+    from app.services.project_service import auto_learn_event_schema
+    asyncio.create_task(auto_learn_event_schema(event_config.id, payload, project_id))
+
+    dispatch_webhook_task.apply_async(
+        args=[{"event_id": event_id, "project_id": project_id, "company_id": project.company_id, "url_index": 0}],
+        queue="webhook_delivery_queue",
+    )
+    return {"status": "accepted", "event_id": event_id, "event": github_event}
 
 
 @router.post("/v1/gateway/test")

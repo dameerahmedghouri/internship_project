@@ -1,4 +1,7 @@
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
 import logging
 import time
@@ -279,12 +282,18 @@ async def orchestrate_webhook_lifecycle(task_instance: Task, delivery_packet: di
         # Drop connection pool instances to avoid database bleeding
         await engine.dispose()
 
-    # Evaluation retry phase: exactly 5 attempts total (1 initial + 4 retries)
+    # Evaluation retry phase: Smart Retries with Full Jitter
     if result.get("captured_exception"):
-        max_delivery_retries = 4  # 0, 1, 2, 3 -> 4 retries + 1 initial = 5 attempts total
+        # If the destination returned a permanent 4xx (e.g. 400 Bad Request, 401 Unauthorized, 404 Not Found, 422)
+        # EDS Policy: Do not waste retries on permanent client errors.
+        if result.get("is_permanent_error"):
+            logger.info("Event %s failed with permanent client error %s; skipping retries.", event_id, result.get("response_code"))
+            return {"status": "permanent_failure", "response_code": result.get("response_code"), "reason": str(result["captured_exception"])}
+
+        max_delivery_retries = 4  # 4 retries + 1 initial = 5 attempts total
         if task_instance.request.retries < max_delivery_retries:
             logger.warning(
-                "Attempt %s (attempt_number=%s) failed for event %s; scheduling Celery retry %s/%s",
+                "Attempt %s (attempt_number=%s) failed for event %s; scheduling Jittered Celery retry %s/%s",
                 task_instance.request.retries + 1,
                 effective_attempt,
                 event_id,
@@ -308,8 +317,16 @@ async def orchestrate_webhook_lifecycle(task_instance: Task, delivery_packet: di
             if event_type:
                 retry_packet["event_type"] = event_type
 
-            # Dynamic exponential backoff: 2s, 4s, 8s, 15s
-            retry_delay = min(2 * (2 ** task_instance.request.retries), 15)
+            # AWS Full Jitter Backoff Formula: random between base_delay and exponential limit
+            import random
+            base_delay = 2.0
+            exponential_limit = min(60.0, base_delay * (2 ** task_instance.request.retries))
+            retry_delay = round(random.uniform(1.0, exponential_limit), 2)
+            
+            # If throttled by destination rate limit, ensure delay respects retry_after window
+            if result.get("is_rate_limited"):
+                retry_delay = max(retry_delay, float(result.get("retry_after", 2)))
+
             raise task_instance.retry(
                 args=[], 
                 kwargs={"delivery_packet": retry_packet}, 
@@ -441,7 +458,7 @@ async def _process_webhook_delivery(
 
     # Resolve event configuration from cache payload
     if cached_config:
-        cached_event = cached_config.get("event_configs", {}).get(event_type)
+        cached_event = cached_config.get("event_configs", {}).get(event_type) or cached_config.get("event_configs", {}).get("*")
         if cached_event:
             event_config_id = cached_event.get("id")
             
@@ -502,29 +519,102 @@ async def _process_webhook_delivery(
         )
         return {"target_url": None, "response_code": response_code, "response_text": response_text, "captured_exception": None}
 
-    # Step 2: Cryptographic Signature & Idempotency Pipeline
-    delivery_payload = {
-        "project_id": project_id,
-        "company_id": company_id,
-        "target_url": target_url,
-        "event": event_type,
-        "event_type": event_type,
-        "data": data_payload,
-    }
-    payload_bytes = json.dumps(delivery_payload, sort_keys=True).encode("utf-8")
+    # Step 2: Payload Transformation & Header Mutation Engine
+    from app.utils.filter_engine import transform_payload
+    transform_cfg = metadata_urls.get("transform") or (cached_event.get("transform") if cached_event else None)
+    
+    transformed_payload, injected_headers = transform_payload(
+        data_payload if isinstance(data_payload, dict) else {},
+        transform_cfg,
+        headers=request_headers,
+        event_context={"event_id": event_id, "event_type": event_type}
+    )
+    final_data = transformed_payload if transform_cfg and transform_cfg.get("enabled", True) else data_payload
+
+    # Step 3: Destination Rate Limiter Check (Token Bucket in Redis)
+    rate_limit_cfg = metadata_urls.get("rate_limit") or (cached_event.get("rate_limit") if cached_event else None)
+    if rate_limit_cfg and rate_limit_cfg.get("enabled", True):
+        rate_limit_val = int(rate_limit_cfg.get("rate") or 10)
+        period_sec = 1 if (rate_limit_cfg.get("period") or "second") == "second" else 60
+        try:
+            import redis.asyncio as aioredis
+            rl_redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True, protocol=2)
+            rl_key = f"rl:dest:{urlparse(target_url).netloc}:{int(time.time() // period_sec)}"
+            usage = await rl_redis.incr(rl_key)
+            if usage == 1:
+                await rl_redis.expire(rl_key, period_sec + 2)
+            await rl_redis.close()
+            
+            if usage > rate_limit_val:
+                response_code = 429
+                response_text = f"Destination rate limit exceeded ({rate_limit_val}/{rate_limit_cfg.get('period', 'second')}). Delivery throttled."
+                captured_exception = Exception(response_text)
+                return {
+                    "target_url": target_url,
+                    "response_code": response_code,
+                    "response_text": response_text,
+                    "captured_exception": captured_exception,
+                    "is_rate_limited": True,
+                    "retry_after": period_sec,
+                }
+        except Exception as rl_err:
+            logger.warning("Destination rate limit check warning: %s", rl_err)
+
+    # Step 4: Cryptographic Signature & Idempotency Pipeline
+    if transform_cfg and transform_cfg.get("enabled", True):
+        payload_to_send = final_data
+    else:
+        payload_to_send = {
+            "project_id": project_id,
+            "company_id": company_id,
+            "target_url": target_url,
+            "event": event_type,
+            "event_type": event_type,
+            "data": final_data,
+        }
+    payload_bytes = json.dumps(payload_to_send, sort_keys=True).encode("utf-8")
 
     idempotency_key = str(event_id)
-    if isinstance(data_payload, dict) and data_payload.get("idempotency_key"):
-        idempotency_key = str(data_payload["idempotency_key"])
+    if isinstance(final_data, dict) and final_data.get("idempotency_key"):
+        idempotency_key = str(final_data["idempotency_key"])
 
-    request_headers = {
+    outbound_secret = (cached_config or {}).get("secret_key") or "gateway-secret"
+    outbound_signature = base64.b64encode(
+        hmac.new(outbound_secret.encode("utf-8"), payload_bytes, hashlib.sha256).digest()
+    ).decode("ascii")
+
+    headers_dict = {
         "Event-Id": event_id,
         "Content-Type": "application/json",
         "X-Webhook-Idempotency-Key": idempotency_key,
+        "X-EDS-Event-ID": event_id,
+        "X-EDS-Verified": "true",
+        "X-EDS-Signature": outbound_signature,
         "X-GATEWAY-SIGNATURE": WebhookSecurity.sign_payload(payload_bytes, settings.SYSTEM_PRIVATE_KEY or "gateway-secret"),
     }
+    # Merge custom injected headers from rules
+    if injected_headers:
+        headers_dict.update(injected_headers)
 
-    # Step 3: Outbound Transport Network Handling with Circuit Breaker
+    # Destination Auth Configuration (EDS Standard: Bearer, Basic, API Key, Custom SHA-256 / HMAC)
+    dest_auth = metadata_urls.get("auth") or (cached_event.get("auth") if cached_event else None) or {}
+    auth_type = str(dest_auth.get("type", "EDS_SIGNATURE")).upper()
+    auth_config = dest_auth.get("config", {})
+
+    if auth_type == "BEARER_TOKEN" and auth_config.get("token"):
+        headers_dict["Authorization"] = f"Bearer {auth_config['token']}"
+    elif auth_type == "BASIC_AUTH" and (auth_config.get("username") or auth_config.get("password")):
+        creds = f"{auth_config.get('username', '')}:{auth_config.get('password', '')}"
+        headers_dict["Authorization"] = f"Basic {base64.b64encode(creds.encode('utf-8')).decode('ascii')}"
+    elif auth_type == "API_KEY" and auth_config.get("api_key"):
+        key_header = auth_config.get("header_name") or "X-API-Key"
+        headers_dict[key_header] = auth_config["api_key"]
+    elif auth_type == "CUSTOM_SHA256" and auth_config.get("secret"):
+        custom_sig = hmac.new(auth_config["secret"].encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
+        sig_header = auth_config.get("header_name") or "X-Signature-SHA256"
+        headers_dict[sig_header] = custom_sig
+
+    # Step 5: Outbound Transport Network Handling with Circuit Breaker
     parsed_target = urlparse(target_url) if target_url else None
     target_host = parsed_target.netloc if parsed_target else "destination"
 
@@ -543,12 +633,12 @@ async def _process_webhook_delivery(
         captured_exception = Exception(response_text)
     else:
         try:
-            with httpx.Client(timeout=5.0) as client:
-                logger.info("Sending webhook %s to %s (attempt %s)", event_id, target_url, cur_attempt)
+            with httpx.Client(timeout=6.0) as client:
+                logger.info("Sending webhook %s to %s (attempt %s, auth=%s)", event_id, target_url, cur_attempt, auth_type)
                 response = client.post(
                     target_url,
                     content=payload_bytes,
-                    headers=request_headers,
+                    headers=headers_dict,
                 )
                 response_code = response.status_code
                 response_text = response.text
@@ -567,8 +657,7 @@ async def _process_webhook_delivery(
             logger.warning("Worker network error for %s: %s", event_id, response_text)
             captured_exception = exc
 
-    # Step 4: Storage Transaction Tracking
-    # BUG FIX: project_id and company_id are now passed through so pub/sub fires correctly
+    # Step 6: Storage Transaction Tracking
     result = await _persist_webhook_log(
         event_id=event_id,
         event_config_id=event_config_id,
@@ -585,11 +674,16 @@ async def _process_webhook_delivery(
         is_dlq_retry=is_dlq_retry,
     )
 
+    # Determine if failure is permanent (e.g. 4xx client errors like 400, 401, 403, 404, 422)
+    # EDS policy: Never retry permanent 4xx client errors except 429
+    is_permanent_error = (400 <= response_code < 500 and response_code != 429)
+
     return {
         "target_url": target_url,
         "response_code": response_code,
         "response_text": response_text,
         "captured_exception": captured_exception,
+        "is_permanent_error": is_permanent_error,
     }
 
 

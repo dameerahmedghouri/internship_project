@@ -47,7 +47,7 @@ async def update_company_profile(
         await db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
 
-# 🟡 1. DEACTIVATE (Soft Delete) — Sirf account temporarily band karna
+# 🟡 1. DEACTIVATE (Soft Delete) — Temporarily deactivate company account
 @router.post("/deactivate", response_model=CompanyDeleteResponse)
 async def deactivate_account(
     response: Response,
@@ -61,7 +61,7 @@ async def deactivate_account(
         current_company.is_active = False
         await db.commit()
         
-        # Redis mein session block karo taake banda fauran logout ho jaye
+        # Block session in Redis for immediate session revocation
         try:
             redis_client = await get_redis_client()
             try:
@@ -82,7 +82,7 @@ async def deactivate_account(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# 🔴 2. PERMANENT DELETE (Hard Delete) — Sab kuch khatam, full data wipe!
+# 🔴 2. PERMANENT DELETE (Hard Delete) — Complete account data wipe
 @router.delete("/terminate", response_model=CompanyDeleteResponse)
 async def terminate_account(
     response: Response,

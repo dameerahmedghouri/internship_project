@@ -363,7 +363,7 @@ async def refresh_access_token(request: Request, response: Response, db: AsyncSe
             except Exception:
                 pass
 
-            # 5. Naye Tokens ke liye Fresh Identity Data taiyar karo
+            # 5. Prepare fresh identity payload for new token pair
             new_token_id = str(uuid.uuid4())
             token_data = {
                 "sub": str(company_id),
@@ -382,7 +382,7 @@ async def refresh_access_token(request: Request, response: Response, db: AsyncSe
             finally:
                 await redis_client.close()
             
-            # 🍪 7. Naye Refresh Token ko cookie mein refresh path par update kar dein
+            # 🍪 7. Set new refresh token in HTTP-only cookie
             response.set_cookie(
                 key="refresh_token",
                 value=new_refresh_token,

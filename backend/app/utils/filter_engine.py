@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -256,6 +257,166 @@ def evaluate_single_rule(
     return False, f"Unsupported operator '{operator}' for property '{prop}'"
 
 
+def _matches_rule_schema(actual: Any, schema: Any) -> bool:
+    if isinstance(schema, dict):
+        if "$or" in schema:
+            return any(_matches_rule_schema(actual, item) for item in schema["$or"])
+        if "$and" in schema:
+            return all(_matches_rule_schema(actual, item) for item in schema["$and"])
+        if "$not" in schema:
+            return not _matches_rule_schema(actual, schema["$not"])
+
+        if not isinstance(actual, dict):
+            return False
+        for key, expected in schema.items():
+            if key not in actual:
+                if isinstance(expected, dict) and expected.get("$exist") is False:
+                    continue
+                return False
+            value = actual[key]
+            if isinstance(expected, dict) and any(str(op).startswith("$") for op in expected):
+                for operator, operand in expected.items():
+                    if operator == "$exist":
+                        matched = True
+                    elif operator == "$eq":
+                        matched = value == operand
+                    elif operator == "$neq":
+                        matched = value != operand
+                    elif operator == "$in":
+                        matched = value in operand if isinstance(operand, list) else str(operand) in str(value)
+                    elif operator == "$nin":
+                        matched = value not in operand if isinstance(operand, list) else str(operand) not in str(value)
+                    elif operator == "$gte":
+                        matched = value >= operand
+                    elif operator == "$gt":
+                        matched = value > operand
+                    elif operator == "$lte":
+                        matched = value <= operand
+                    elif operator == "$lt":
+                        matched = value < operand
+                    elif operator == "$startsWith":
+                        matched = str(value).startswith(str(operand))
+                    elif operator == "$endsWith":
+                        matched = str(value).endswith(str(operand))
+                    else:
+                        matched = False
+                    if not matched:
+                        return False
+            elif isinstance(value, list) and not isinstance(expected, list):
+                if expected not in value:
+                    return False
+            elif isinstance(expected, dict):
+                if not _matches_rule_schema(value, expected):
+                    return False
+            elif value != expected:
+                return False
+        return True
+
+    if isinstance(actual, list) and not isinstance(schema, list):
+        return schema in actual
+    return actual == schema
+
+
+def transform_payload(
+    payload: Dict[str, Any],
+    transform_config: Optional[Dict[str, Any]],
+    headers: Optional[Dict[str, Any]] = None,
+    event_context: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    """
+    EDS Enterprise Payload Transformation & Header Mutation Engine.
+    Supports:
+      - JSON String or Dict template mappings
+      - Nested dict/list evaluation
+      - Single-value and multi-token string interpolations:
+        $body.field, body.field, {{body.field}}, $headers.key, $event_id, $timestamp
+      - Outbound custom header injections
+    Returns (transformed_payload, injected_headers)
+    """
+    if not transform_config or not transform_config.get("enabled", True):
+        return payload, {}
+
+    injected_headers: Dict[str, str] = {}
+    import time
+    from datetime import datetime, timezone
+    
+    now_iso = datetime.now(timezone.utc).isoformat()
+    now_unix = int(time.time())
+    ctx_event_id = (event_context or {}).get("event_id", "")
+    ctx_event_type = (event_context or {}).get("event_type", "")
+
+    if isinstance(transform_config.get("headers"), dict):
+        for k, v in transform_config["headers"].items():
+            val_str = str(v)
+            val_str = val_str.replace("$timestamp", str(now_unix)).replace("$event_id", str(ctx_event_id))
+            injected_headers[k] = val_str
+
+    template = transform_config.get("template")
+    if not template:
+        return payload, injected_headers
+
+    if isinstance(template, str):
+        try:
+            template = json.loads(template)
+        except Exception:
+            pass
+
+    def _resolve_token(token: str) -> Any:
+        clean = token.strip().strip("{}").strip()
+        if clean.startswith("$"):
+            clean = clean[1:]
+        
+        if clean.startswith("body.") or clean.startswith("payload."):
+            prop = clean.split(".", 1)[1]
+            return get_nested_value(payload, prop)
+        elif clean.startswith("."):
+            return get_nested_value(payload, clean[1:])
+        elif clean.startswith("headers.") and headers:
+            h_key = clean.split(".", 1)[1].lower()
+            return next((v for hk, v in headers.items() if hk.lower() == h_key), None)
+        elif clean in ("timestamp", "now", "date"):
+            return now_iso
+        elif clean in ("timestamp_unix", "unix_timestamp"):
+            return now_unix
+        elif clean in ("event_id", "id", "gateway_event_id"):
+            return ctx_event_id or ""
+        elif clean in ("event_type", "event"):
+            return ctx_event_type or ""
+        
+        # Check if it directly maps to a top-level key in payload
+        if isinstance(payload, dict) and clean in payload:
+            return payload[clean]
+        return None
+
+    def _transform_value(val: Any) -> Any:
+        if isinstance(val, dict):
+            return {k: _transform_value(v) for k, v in val.items()}
+        elif isinstance(val, list):
+            return [_transform_value(item) for item in val]
+        elif isinstance(val, str):
+            s_val = val.strip()
+            # 1. Exact single-token match (return actual type e.g. dict, int, str, or None)
+            if (s_val.startswith("$") or s_val.startswith("{{") or s_val.startswith(".")) and not (" " in s_val):
+                return _resolve_token(s_val)
+            
+            # 2. String interpolation for multiple tokens inside string
+            pattern = re.compile(r'(\$(?:body\.[a-zA-Z0-9_\.]+|headers\.[a-zA-Z0-9_\-]+|event_id|event_type|timestamp)|\{\{[^}]+\}\})')
+            if pattern.search(val):
+                def _repl(match):
+                    tok = match.group(1)
+                    resolved = _resolve_token(tok)
+                    return str(resolved) if resolved is not None else ""
+                return pattern.sub(_repl, val)
+            return val
+        return val
+
+    if isinstance(template, (dict, list)):
+        transformed = _transform_value(template)
+        return transformed, injected_headers
+
+    return payload, injected_headers
+
+
 def evaluate_filters(
     filters_config: Optional[Any],
     payload: Dict[str, Any],
@@ -268,6 +429,7 @@ def evaluate_filters(
       - None or empty list: returns (True, "No filters defined")
       - List of rules: evaluated with AND logic
       - Dict with {"rules": [...], "strategy": "and" | "or"}
+      - Nested JSON schema dictionary with {body, headers, query, path}
     """
     if not filters_config:
         return True, "No filters defined"
@@ -278,11 +440,31 @@ def evaluate_filters(
     if isinstance(filters_config, list):
         rules = filters_config
     elif isinstance(filters_config, dict):
+        # Nested rule schemas with {body, headers, query, path}
+        if "rules" not in filters_config and "strategy" not in filters_config:
+            scopes = {key: value for key, value in filters_config.items() if key in {"body", "headers", "query", "path"}}
+            if scopes:
+                checks = []
+                for scope, schema in scopes.items():
+                    if scope == "body":
+                        actual = payload
+                    elif scope == "headers":
+                        actual = {str(key).lower(): value for key, value in (headers or {}).items()}
+                    elif scope == "query":
+                        actual = query_params or {}
+                    else:
+                        actual = {"value": ""}
+                    checks.append(_matches_rule_schema(actual, schema))
+                return (all(checks), "Rule schema matched" if all(checks) else "Rule schema did not match")
+            return (_matches_rule_schema(payload, filters_config), "Rule schema matched" if _matches_rule_schema(payload, filters_config) else "Rule schema did not match")
         rules = filters_config.get("rules", [])
         strategy = filters_config.get("strategy", "and").lower()
 
     # Filter out inactive or empty rules
-    active_rules = [r for r in rules if isinstance(r, dict) and r.get("property")]
+    active_rules = [r for r in rules if isinstance(r, dict) and (r.get("property") or r.get("key"))]
+
+    if not active_rules:
+        return True, "No active filter rules defined"
 
     if not active_rules:
         return True, "No active filter rules defined"
@@ -293,7 +475,7 @@ def evaluate_filters(
         for rule in active_rules:
             passed, reason = evaluate_single_rule(rule, payload, headers, query_params)
             if passed:
-                return True, f"Filter matched rule on '{rule.get('property')}': {reason}"
+                return True, f"Filter matched rule on '{rule.get('property') or rule.get('key')}': {reason}"
             reasons.append(reason)
         return False, f"None of the OR filter conditions matched: {'; '.join(reasons)}"
 
@@ -304,3 +486,4 @@ def evaluate_filters(
             return False, f"Filter blocked: {reason}"
 
     return True, "All filter rules passed"
+

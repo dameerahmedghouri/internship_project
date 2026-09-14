@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Sliders, 
   Plus, 
@@ -25,248 +25,494 @@ import {
   CheckCircle,
   XCircle,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Layers,
+  Search,
+  Database,
+  Tag,
+  Radio,
+  ExternalLink,
+  Clock,
+  RotateCcw,
+  ShieldAlert,
+  Code
 } from 'lucide-react';
 import apiClient from '@/api/client';
 import { API_ENDPOINTS } from '@/utils/constants';
 import { normalizeEventConfigs } from '@/utils/eventConfigUtils';
 
+/**
+ * Standard provider sample schemas for instant fallback discovery & autocomplete
+ */
+const PROVIDER_SAMPLE_KEYS = {
+  GITHUB: [
+    { key: 'ref', label: 'Branch / Ref (e.g. refs/heads/main)', type: 'string' },
+    { key: 'repository.name', label: 'Repository Name', type: 'string' },
+    { key: 'repository.full_name', label: 'Repository Full Name', type: 'string' },
+    { key: 'pusher.name', label: 'Pusher Username', type: 'string' },
+    { key: 'pusher.email', label: 'Pusher Email', type: 'string' },
+    { key: 'head_commit.id', label: 'Head Commit SHA', type: 'string' },
+    { key: 'head_commit.message', label: 'Commit Message', type: 'string' },
+    { key: 'head_commit.author.name', label: 'Commit Author Name', type: 'string' },
+    { key: 'head_commit.author.email', label: 'Commit Author Email', type: 'string' },
+    { key: 'action', label: 'Action (e.g. opened, closed)', type: 'string' },
+  ],
+  STRIPE: [
+    { key: 'type', label: 'Event Type (e.g. payment_intent.succeeded)', type: 'string' },
+    { key: 'data.object.id', label: 'Object ID (e.g. pi_123)', type: 'string' },
+    { key: 'data.object.amount', label: 'Amount (in cents)', type: 'number' },
+    { key: 'data.object.currency', label: 'Currency (usd, eur)', type: 'string' },
+    { key: 'data.object.status', label: 'Status (succeeded, failed)', type: 'string' },
+    { key: 'data.object.customer', label: 'Customer ID', type: 'string' },
+    { key: 'data.object.failure_code', label: 'Failure Code', type: 'string' },
+  ],
+  SHOPIFY: [
+    { key: 'id', label: 'Order ID', type: 'number' },
+    { key: 'email', label: 'Customer Email', type: 'string' },
+    { key: 'total_price', label: 'Total Price', type: 'string' },
+    { key: 'currency', label: 'Currency', type: 'string' },
+    { key: 'financial_status', label: 'Financial Status (paid, pending)', type: 'string' },
+    { key: 'line_items.0.title', label: 'First Item Title', type: 'string' },
+  ],
+  TWILIO: [
+    { key: 'MessageSid', label: 'Message SID', type: 'string' },
+    { key: 'From', label: 'Sender Phone Number', type: 'string' },
+    { key: 'To', label: 'Recipient Phone Number', type: 'string' },
+    { key: 'Body', label: 'SMS Body Text', type: 'string' },
+    { key: 'AccountSid', label: 'Account SID', type: 'string' },
+  ],
+  SLACK: [
+    { key: 'type', label: 'Interactive Block Type', type: 'string' },
+    { key: 'user.id', label: 'User ID', type: 'string' },
+    { key: 'user.username', label: 'Username', type: 'string' },
+    { key: 'trigger_id', label: 'Trigger ID', type: 'string' },
+    { key: 'response_url', label: 'Response URL', type: 'string' },
+  ],
+  GENERIC: [
+    { key: 'event', label: 'Event Name', type: 'string' },
+    { key: 'order_id', label: 'Order ID', type: 'string' },
+    { key: 'amount', label: 'Amount', type: 'number' },
+    { key: 'status', label: 'Status (active, completed)', type: 'string' },
+    { key: 'customer.email', label: 'Customer Email', type: 'string' },
+    { key: 'customer.id', label: 'Customer ID', type: 'string' },
+  ]
+};
+
+const PROVIDER_EVENT_SUGGESTIONS = {
+  GITHUB: ['push', 'pull_request', 'issues', 'release', 'ping', '*'],
+  STRIPE: ['payment_intent.succeeded', 'charge.failed', 'customer.subscription.created', 'invoice.paid', '*'],
+  SHOPIFY: ['orders/create', 'orders/paid', 'products/update', 'customers/create', '*'],
+  TWILIO: ['sms.received', 'call.completed', '*'],
+  SLACK: ['app_mention', 'message.channels', '*'],
+  PADDLE: ['subscription.created', 'payment.succeeded', '*'],
+  SENDGRID: ['delivered', 'opened', 'clicked', 'bounced', '*'],
+  GENERIC: ['webhook.received', 'custom.event', '*'],
+};
+
+/**
+ * Extract dot-notated paths from an arbitrary JSON object.
+ */
+function extractKeysFromObject(obj, prefix = '') {
+  let keys = [];
+  if (!obj || typeof obj !== 'object') return keys;
+
+  for (const [k, v] of Object.entries(obj)) {
+    const fullPath = prefix ? `${prefix}.${k}` : k;
+    if (v !== null && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0) {
+      keys = keys.concat(extractKeysFromObject(v, fullPath));
+    } else {
+      keys.push({
+        key: fullPath,
+        label: fullPath,
+        type: Array.isArray(v) ? 'array' : typeof v
+      });
+    }
+  }
+  return keys;
+}
+
 export default function EventConfigTab({ project, onRefresh }) {
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState(null);
-  const [testingId, setTestingId] = useState(null);
   const [feedback, setFeedback] = useState({ type: '', message: '' });
+  const [copiedUrlKey, setCopiedUrlKey] = useState(null);
+  const [inboundHubOpen, setInboundHubOpen] = useState(false);
+
+  const handleCopyUrl = async (e, key, url) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrlKey(key);
+      setTimeout(() => setCopiedUrlKey(null), 2000);
+    } catch (err) {
+      console.error('Clipboard copy failed:', err);
+    }
+  };
   
-  // Modal state for Add/Edit Event Rule
+  // Modal state for Add/Edit Event Connection
   const [showModal, setShowModal] = useState(false);
   const [editingConfigId, setEditingConfigId] = useState(null);
 
   // Filter Rule Live Tester State
   const [showFilterTester, setShowFilterTester] = useState(false);
-  const [testPayloadStr, setTestPayloadStr] = useState('{\n  "order_id": "ord_1001",\n  "amount": 150,\n  "status": "paid"\n}');
-  const [testHeadersStr, setTestHeadersStr] = useState('{\n  "x-source": "stripe",\n  "user-agent": "Hookdeck/1.0"\n}');
+  const [testPayloadStr, setTestPayloadStr] = useState('{\n  "ref": "refs/heads/main",\n  "repository": { "name": "core-backend" },\n  "head_commit": { "author": { "name": "Dameer" }, "message": "feat: release" }\n}');
+  const [testHeadersStr, setTestHeadersStr] = useState('{\n  "X-GitHub-Event": "push",\n  "Content-Type": "application/json"\n}');
   const [testFilterResult, setTestFilterResult] = useState(null);
   const [evaluatingTest, setEvaluatingTest] = useState(false);
 
-  // Project API Credentials State
-  const [apiKey, setApiKey] = useState('');
-  const [secretKey, setSecretKey] = useState('');
-  const [showSecret, setShowSecret] = useState(false);
-  const [copiedKey, setCopiedKey] = useState(false);
-  const [copiedSecret, setCopiedSecret] = useState(false);
-  const [regenerating, setRegenerating] = useState(false);
+  // Connection metadata form state
+  const [connectionName, setConnectionName] = useState('');
+  const [eventTypeInput, setEventTypeInput] = useState('*');
+  const [sourceName, setSourceName] = useState('');
+  const [sourceType, setSourceType] = useState('GITHUB');
+  const [sourceAuthType, setSourceAuthType] = useState('HMAC');
+  const [sourceSignatureHeader, setSourceSignatureHeader] = useState('X-Hub-Signature-256');
 
-  // Dynamic Event Form State
-  const [eventForm, setEventForm] = useState({
-    event_type: '',
-    target_urls: ['https://api.yourcompany.com/webhooks/orders'],
-    payload_rules: [
-      { key: 'order_id', type: 'string' },
-      { key: 'amount', type: 'number' },
-      { key: 'currency', type: 'string' }
-    ],
-    filters: [],
-    filter_strategy: 'and',
-    is_active: true,
-  });
+  // Destination Settings State
+  const [destinationName, setDestinationName] = useState('my-api');
+  const [destinationType, setDestinationType] = useState('HTTP');
+  const [destinationUrl, setDestinationUrl] = useState('https://webhook.site/65f4d90c-f062-4cb4-9f02-323ae8bbbd39');
+  const [rateLimitEnabled, setRateLimitEnabled] = useState(true);
+  const [rateLimitValue, setRateLimitValue] = useState(10);
+  const [rateLimitPeriod, setRateLimitPeriod] = useState('second');
+  const [destAuthType, setDestAuthType] = useState('EDS_SIGNATURE');
+  const [destAuthToken, setDestAuthToken] = useState('');
+  const [destAuthUsername, setDestAuthUsername] = useState('');
+  const [destAuthPassword, setDestAuthPassword] = useState('');
+  const [destAuthApiKey, setDestAuthApiKey] = useState('');
+  const [destAuthSecret, setDestAuthSecret] = useState('');
+  const [destAuthHeader, setDestAuthHeader] = useState('X-API-Key');
 
-  const eventConfigs = normalizeEventConfigs(project?.event_configs || []);
+  // Rules Pipeline State
+  const [transformEnabled, setTransformEnabled] = useState(false);
+  const [transformMode, setTransformMode] = useState('visual'); // 'visual' | 'json'
+  const [transformMappings, setTransformMappings] = useState([
+    { targetKey: 'branch', sourceToken: '$body.ref' },
+    { targetKey: 'repository', sourceToken: '$body.repository.name' },
+    { targetKey: 'author', sourceToken: '$body.head_commit.author.name' },
+    { targetKey: 'timestamp', sourceToken: '$timestamp' },
+    { targetKey: 'gateway_id', sourceToken: '$event_id' },
+  ]);
+  const [transformTemplate, setTransformTemplate] = useState('{\n  "branch": "$body.ref",\n  "repository": "$body.repository.name",\n  "author": "$body.head_commit.author.name",\n  "timestamp": "$timestamp",\n  "gateway_id": "$event_id"\n}');
 
-  // Fetch project API credentials
-  const fetchCredentials = async () => {
-    if (!project?.id) return;
+  // Visual Conditions / Filter Rules State
+  const [filterEnabled, setFilterEnabled] = useState(true);
+  const [filterStrategy, setFilterStrategy] = useState('and'); // 'and' | 'or'
+  const [filterConditions, setFilterConditions] = useState([]);
+  const [filterEditorMode, setFilterEditorMode] = useState('visual'); // 'visual' | 'code'
+  const [filterCodeText, setFilterCodeText] = useState('[]');
+  const [liveDiscoveredKeys, setLiveDiscoveredKeys] = useState([]);
+
+  // Delay & Retry
+  const [delayEnabled, setDelayEnabled] = useState(false);
+  const [delaySeconds, setDelaySeconds] = useState(30);
+  const [retryEnabled, setRetryEnabled] = useState(true);
+  const [retryMaxAttempts, setRetryMaxAttempts] = useState(5);
+  const [retryInterval, setRetryInterval] = useState(30);
+  const [isActive, setIsActive] = useState(true);
+
+  const eventConfigs = useMemo(() => {
+    return normalizeEventConfigs(project?.event_configs || []);
+  }, [project?.event_configs]);
+
+  // Discovered keys pool: merges Live Captured Keys + Provider Default Templates
+  const allDiscoveredKeys = useMemo(() => {
+    const sType = (sourceType || 'GENERIC').toUpperCase();
+    const base = PROVIDER_SAMPLE_KEYS[sType] || PROVIDER_SAMPLE_KEYS.GENERIC;
+    
+    const combined = [...liveDiscoveredKeys];
+    base.forEach(b => {
+      if (!combined.some(c => c.key === b.key)) {
+        combined.push(b);
+      }
+    });
+
+    // Also parse in-modal test payload
     try {
-      const { data } = await apiClient.get(`/v1/projects/refresh_keys/${project.id}`);
-      if (data?.api_key) setApiKey(data.api_key);
-      if (data?.secret_key) setSecretKey(data.secret_key);
-    } catch (err) {
-      console.warn('Could not load project credentials:', err);
-    }
-  };
+      const parsed = JSON.parse(testPayloadStr);
+      const extracted = extractKeysFromObject(parsed);
+      extracted.forEach(item => {
+        if (!combined.some(c => c.key === item.key)) {
+          combined.push(item);
+        }
+      });
+    } catch {}
 
-  useEffect(() => {
-    fetchCredentials();
-  }, [project?.id]);
+    return combined;
+  }, [sourceType, liveDiscoveredKeys, testPayloadStr]);
 
-  const handleRegenerateKeys = async () => {
-    if (!project?.id) return;
-    if (!window.confirm('Regenerate API Key and HMAC Secret Key for this project? Integrations using previous keys will stop working.')) return;
+  // Check if current eventTypeInput collides with an existing connection
+  const isEventTypeTaken = useMemo(() => {
+    if (!eventTypeInput.trim()) return false;
+    return eventConfigs.some(
+      ec => ec.id !== editingConfigId && ec.event_type.trim().toLowerCase() === eventTypeInput.trim().toLowerCase()
+    );
+  }, [eventConfigs, editingConfigId, eventTypeInput]);
 
-    setRegenerating(true);
-    setFeedback({ type: '', message: '' });
-    try {
-      const { data } = await apiClient.get(`/v1/projects/refresh_keys/${project.id}?regenerate=true`);
-      if (data?.api_key) setApiKey(data.api_key);
-      if (data?.secret_key) setSecretKey(data.secret_key);
-      setFeedback({ type: 'success', message: '✓ Project API Key & HMAC Secret Key regenerated successfully!' });
-    } catch (err) {
-      setFeedback({ type: 'error', message: err.message || 'Failed to regenerate credentials.' });
-    } finally {
-      setRegenerating(false);
-    }
-  };
-
-  const copyToClipboard = (text, type) => {
-    navigator.clipboard.writeText(text);
-    if (type === 'key') {
-      setCopiedKey(true);
-      setTimeout(() => setCopiedKey(false), 2000);
-    } else {
-      setCopiedSecret(true);
-      setTimeout(() => setCopiedSecret(false), 2000);
-    }
-  };
-
-  // Open modal for NEW Event Rule
+  // Open modal for ADDING a new Event Connection Rule
   const handleOpenAddModal = () => {
     setEditingConfigId(null);
-    setEventForm({
-      event_type: '',
-      target_urls: ['https://api.yourcompany.com/webhooks/events'],
-      payload_rules: [
-        { key: 'event_id', type: 'string' },
-        { key: 'status', type: 'string' }
-      ],
-      filters: [],
-      filter_strategy: 'and',
-      is_active: true,
-    });
+    setConnectionName(`connection-${eventConfigs.length + 1}`);
+    const takenEvents = eventConfigs.map(ec => ec.event_type.toLowerCase());
+    const candidates = ['push', 'pull_request', 'issues', 'release', 'payment_intent.succeeded', 'order.created', 'custom-event'];
+    let defaultEvent = '*';
+    if (takenEvents.includes('*')) {
+      defaultEvent = candidates.find(c => !takenEvents.includes(c)) || `event-${eventConfigs.length + 1}`;
+    }
+    setEventTypeInput(defaultEvent);
+    setSourceName('github-source');
+    setSourceType('GITHUB');
+    setSourceAuthType('HMAC');
+    setSourceSignatureHeader('X-Hub-Signature-256');
+
+    // Destination defaults
+    setDestinationName('my-api');
+    setDestinationType('HTTP');
+    setDestinationUrl('https://webhook.site/65f4d90c-f062-4cb4-9f02-323ae8bbbd39');
+    setRateLimitEnabled(true);
+    setRateLimitValue(10);
+    setRateLimitPeriod('second');
+    setDestAuthType('EDS_SIGNATURE');
+    setDestAuthToken('');
+    setDestAuthUsername('');
+    setDestAuthPassword('');
+    setDestAuthApiKey('');
+    setDestAuthSecret('');
+    setDestAuthHeader('X-API-Key');
+
+    // Rules defaults
+    setTransformEnabled(true);
+    setTransformMode('visual');
+    setTransformMappings([
+      { targetKey: 'branch', sourceToken: '$body.ref' },
+      { targetKey: 'repository', sourceToken: '$body.repository.name' },
+      { targetKey: 'author', sourceToken: '$body.head_commit.author.name' },
+      { targetKey: 'commit_message', sourceToken: '$body.head_commit.message' },
+      { targetKey: 'processed_at', sourceToken: '$timestamp' },
+      { targetKey: 'event_id', sourceToken: '$event_id' },
+    ]);
+    setTransformTemplate('{\n  "branch": "$body.ref",\n  "repository": "$body.repository.name",\n  "author": "$body.head_commit.author.name",\n  "commit_message": "$body.head_commit.message",\n  "processed_at": "$timestamp",\n  "event_id": "$event_id"\n}');
+
+    setFilterEnabled(false);
+    setFilterStrategy('and');
+    setFilterConditions([]);
+    setFilterEditorMode('visual');
+    setFilterCodeText('[]');
+    setLiveDiscoveredKeys([]);
+    setDelayEnabled(false);
+    setDelaySeconds(30);
+    setRetryEnabled(true);
+    setRetryMaxAttempts(5);
+    setRetryInterval(30);
+    setIsActive(true);
+
     setTestFilterResult(null);
     setShowFilterTester(false);
     setShowModal(true);
   };
 
-  // Open modal for EDITING / CONFIGURING specific Event Rule
+  // Open modal for EDITING an existing Connection Rule
   const handleOpenEditModal = (config) => {
-    setEditingConfigId(config.id || config.event_type);
-    
-    const urls = Array.isArray(config.target_urls) && config.target_urls.length
-      ? config.target_urls
-      : (Array.isArray(config.metadata_json?.urls) && config.metadata_json.urls.length
-        ? config.metadata_json.urls
-        : [config.target_url || '']);
+    setEditingConfigId(config.id);
+    const meta = config.metadata_json || {};
 
-    const keys = config.payload_keys || config.metadata_json?.payload_keys || ['order_id'];
-    const types = config.payload_types || config.metadata_json?.payload_types || ['string'];
+    setConnectionName(meta.connection_name || config.event_type || 'Connection');
+    setEventTypeInput(config.event_type || '*');
+    setSourceName(meta.source_name || 'Webhook Source');
+    setSourceType(meta.source_type || 'GITHUB');
+    setSourceAuthType(meta.source_auth_type || 'HMAC');
+    setSourceSignatureHeader(meta.source_signature_header || (meta.source_type === 'GITHUB' ? 'X-Hub-Signature-256' : 'X-Webhook-Signature'));
 
-    const rules = keys.map((k, i) => ({
-      key: k,
-      type: types[i] || 'string',
+    // Destination
+    setDestinationName(meta.destination_name || 'my-api');
+    setDestinationType(meta.destination_type || 'HTTP');
+    const target = config.target_url || meta.urls?.[0] || 'https://webhook.site/...';
+    setDestinationUrl(target);
+
+    // Live discovered keys from DB hits
+    const discoveredFromHits = Array.isArray(meta.discovered_keys) ? meta.discovered_keys : [];
+    setLiveDiscoveredKeys(discoveredFromHits);
+
+    // Rate Limit
+    const rl = meta.rate_limit || {};
+    setRateLimitEnabled(rl.enabled ?? true);
+    setRateLimitValue(rl.rate || 10);
+    setRateLimitPeriod(rl.period || 'second');
+
+    // Auth
+    const auth = meta.auth || {};
+    setDestAuthType(auth.type || 'EDS_SIGNATURE');
+    const authCfg = auth.config || {};
+    setDestAuthToken(authCfg.token || '');
+    setDestAuthUsername(authCfg.username || '');
+    setDestAuthPassword(authCfg.password || '');
+    setDestAuthApiKey(authCfg.api_key || '');
+    setDestAuthSecret(authCfg.secret || '');
+    setDestAuthHeader(authCfg.header_name || 'X-API-Key');
+
+    // Transform
+    const tr = meta.transform || {};
+    setTransformEnabled(tr.enabled ?? false);
+    if (tr.template && typeof tr.template === 'object') {
+      const mappings = Object.entries(tr.template).map(([tk, sv]) => ({
+        targetKey: tk,
+        sourceToken: String(sv)
+      }));
+      setTransformMappings(mappings.length > 0 ? mappings : [{ targetKey: 'data', sourceToken: '$body' }]);
+      setTransformTemplate(JSON.stringify(tr.template, null, 2));
+    } else if (typeof tr.template === 'string') {
+      setTransformTemplate(tr.template);
+      try {
+        const parsed = JSON.parse(tr.template);
+        const mappings = Object.entries(parsed).map(([tk, sv]) => ({
+          targetKey: tk,
+          sourceToken: String(sv)
+        }));
+        setTransformMappings(mappings);
+      } catch {}
+    }
+
+    // Filter Conditions
+    const rawFilters = config.filters || meta.filters;
+    let loadedConditions = [];
+    let strat = 'and';
+
+    if (Array.isArray(rawFilters)) {
+      loadedConditions = rawFilters;
+    } else if (rawFilters && typeof rawFilters === 'object') {
+      if (Array.isArray(rawFilters.rules)) {
+        loadedConditions = rawFilters.rules;
+        strat = rawFilters.strategy || 'and';
+      } else {
+        const flatRules = [];
+        const sourceDict = rawFilters.body || rawFilters;
+        for (const [k, v] of Object.entries(sourceDict)) {
+          if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+            flatRules.push({ scope: 'body', property: k, operator: 'equals', value: v });
+          }
+        }
+        loadedConditions = flatRules;
+      }
+    }
+
+    const finalConds = loadedConditions.map(c => ({
+      scope: c.scope || 'body',
+      property: c.property || c.key || '',
+      operator: c.operator || 'equals',
+      value: c.value ?? ''
     }));
 
-    const existingFilters = Array.isArray(config.filters) 
-      ? config.filters 
-      : (config.filters?.rules || (Array.isArray(config.metadata_json?.filters) ? config.metadata_json.filters : []));
-    const existingStrategy = (config.filters && !Array.isArray(config.filters) && config.filters.strategy) || 'and';
+    setFilterConditions(finalConds);
+    setFilterCodeText(JSON.stringify(finalConds, null, 2));
+    setFilterEditorMode('visual');
+    setFilterStrategy(strat);
+    setFilterEnabled(loadedConditions.length > 0);
 
-    const normalizedFilters = (Array.isArray(existingFilters) ? existingFilters : []).map(f => ({
-      scope: f.scope || (f.property?.toLowerCase().startsWith('headers.') ? 'headers' : (f.property?.toLowerCase().startsWith('query.') ? 'query' : 'body')),
-      property: f.property || '',
-      operator: f.operator || 'equals',
-      value: f.value ?? '',
-    }));
+    // Delay & Retry
+    const dly = meta.delay || {};
+    setDelayEnabled(dly.enabled ?? false);
+    setDelaySeconds(dly.seconds || 30);
 
-    setEventForm({
-      event_type: config.event_type,
-      target_urls: urls,
-      payload_rules: rules.length ? rules : [{ key: 'order_id', type: 'string' }],
-      filters: normalizedFilters,
-      filter_strategy: existingStrategy,
-      is_active: config.is_active ?? true,
-    });
+    const rtr = meta.retry_policy || {};
+    setRetryEnabled(rtr.enabled ?? true);
+    setRetryMaxAttempts(rtr.max_retries || 5);
+    setRetryInterval(rtr.base_delay || 30);
+
+    setIsActive(config.is_active ?? true);
     setTestFilterResult(null);
     setShowFilterTester(false);
     setShowModal(true);
   };
 
-  // Dynamic URL Input handlers
-  const handleAddUrl = () => {
-    setEventForm(prev => ({
+  // Switch between Visual No-Code and Developer JSON Rule Mode
+  const handleSwitchFilterMode = (mode) => {
+    if (mode === 'code') {
+      setFilterCodeText(JSON.stringify(filterConditions, null, 2));
+      setFilterEditorMode('code');
+    } else {
+      try {
+        const parsed = JSON.parse(filterCodeText);
+        if (Array.isArray(parsed)) {
+          setFilterConditions(parsed.map(c => ({
+            scope: c.scope || 'body',
+            property: c.property || c.key || '',
+            operator: c.operator || 'equals',
+            value: c.value ?? ''
+          })));
+        }
+        setFilterEditorMode('visual');
+      } catch (err) {
+        alert('Invalid JSON syntax in Developer Rule editor. Please fix syntax before switching to visual mode.');
+      }
+    }
+  };
+
+  // Add a new visual condition
+  const handleAddCondition = (initialProp = '') => {
+    const prop = initialProp || (allDiscoveredKeys[0]?.key || 'ref');
+    setFilterConditions(prev => [
       ...prev,
-      target_urls: [...prev.target_urls, 'https://api.yourcompany.com/webhooks/endpoint'],
-    }));
+      { scope: 'body', property: prop, operator: 'equals', value: '' }
+    ]);
+    setFilterEnabled(true);
   };
 
-  const handleUpdateUrl = (index, value) => {
-    setEventForm(prev => {
-      const next = [...prev.target_urls];
-      next[index] = value;
-      return { ...prev, target_urls: next };
-    });
-  };
-
-  const handleRemoveUrl = (index) => {
-    if (eventForm.target_urls.length <= 1) return;
-    setEventForm(prev => ({
-      ...prev,
-      target_urls: prev.target_urls.filter((_, i) => i !== index),
-    }));
-  };
-
-  // Dynamic Payload Key Rule handlers
-  const handleAddPayloadRule = () => {
-    setEventForm(prev => ({
-      ...prev,
-      payload_rules: [...prev.payload_rules, { key: '', type: 'string' }],
-    }));
-  };
-
-  const handleUpdatePayloadRule = (index, field, value) => {
-    setEventForm(prev => {
-      const next = [...prev.payload_rules];
+  // Update visual condition
+  const handleUpdateCondition = (index, field, value) => {
+    setFilterConditions(prev => {
+      const next = [...prev];
       next[index] = { ...next[index], [field]: value };
-      return { ...prev, payload_rules: next };
+      return next;
     });
   };
 
-  // Dynamic Filter Rule handlers
-  const handleAddFilter = () => {
-    const firstKey = eventForm.payload_rules?.[0]?.key || '';
-    setEventForm(prev => ({
-      ...prev,
-      filters: [
-        ...(prev.filters || []),
-        { scope: 'body', property: firstKey, operator: 'equals', value: '', isCustom: !firstKey }
-      ],
-    }));
+  // Remove visual condition
+  const handleRemoveCondition = (index) => {
+    setFilterConditions(prev => prev.filter((_, i) => i !== index));
   };
 
-  const handleUpdateFilter = (index, field, value) => {
-    setEventForm(prev => {
-      const next = [...(prev.filters || [])];
+  // Add visual transform mapping
+  const handleAddTransformMapping = (initialToken = '$body.ref') => {
+    setTransformMappings(prev => [
+      ...prev,
+      { targetKey: `field_${prev.length + 1}`, sourceToken: initialToken }
+    ]);
+  };
+
+  const handleUpdateTransformMapping = (index, field, value) => {
+    setTransformMappings(prev => {
+      const next = [...prev];
       next[index] = { ...next[index], [field]: value };
-      return { ...prev, filters: next };
+      return next;
     });
   };
 
-  const handleRemoveFilter = (index) => {
-    setEventForm(prev => ({
-      ...prev,
-      filters: (prev.filters || []).filter((_, i) => i !== index),
-    }));
+  const handleRemoveTransformMapping = (index) => {
+    setTransformMappings(prev => prev.filter((_, i) => i !== index));
   };
 
-  // Run in-modal Live Filter Test against Backend Engine
+  // Live in-modal filter test evaluator
   const handleRunFilterTest = async () => {
     let payload = {};
     let headers = {};
     try {
       payload = JSON.parse(testPayloadStr);
     } catch {
-      alert('Invalid JSON in Sample Payload');
+      alert('Invalid JSON in Test Payload Body');
       return;
     }
     try {
       headers = JSON.parse(testHeadersStr || '{}');
     } catch {
-      alert('Invalid JSON in Sample Headers');
+      alert('Invalid JSON in Test Headers');
       return;
     }
 
     setEvaluatingTest(true);
     setTestFilterResult(null);
 
-    const cleanFilters = (eventForm.filters || [])
+    const cleanFilters = filterConditions
       .filter(f => f.property && f.property.trim())
       .map(f => ({
         scope: f.scope || 'body',
@@ -276,7 +522,7 @@ export default function EventConfigTab({ project, onRefresh }) {
       }));
 
     const filtersPayload = cleanFilters.length
-      ? (eventForm.filter_strategy === 'or' ? { strategy: 'or', rules: cleanFilters } : cleanFilters)
+      ? (filterStrategy === 'or' ? { strategy: 'or', rules: cleanFilters } : cleanFilters)
       : null;
 
     try {
@@ -297,78 +543,178 @@ export default function EventConfigTab({ project, onRefresh }) {
     }
   };
 
-  // Save Event Rule (Add or Edit)
+  // Save Event Rule (Add or Edit) with FULL User Customization Persistence
   const handleSaveEventConfig = async (e) => {
-    e.preventDefault();
-    if (!eventForm.event_type.trim()) return;
+    e?.preventDefault();
+    if (!connectionName.trim()) {
+      setFeedback({ type: 'error', message: 'Connection Name is required.' });
+      return;
+    }
+
+    const finalEventType = eventTypeInput.trim() || '*';
+    if (isEventTypeTaken) {
+      setFeedback({
+        type: 'error',
+        message: `Event type "${finalEventType}" is already handled by another connection. Please specify a distinct event type (e.g. push, issues, pull_request) or edit the existing connection.`
+      });
+      return;
+    }
 
     setSaving(true);
     setFeedback({ type: '', message: '' });
 
     try {
-      const cleanUrls = eventForm.target_urls.map(u => u.trim()).filter(Boolean);
-      const safeUrls = cleanUrls.length ? cleanUrls : [];
-      
-      const cleanKeys = eventForm.payload_rules.map(r => r.key.trim()).filter(Boolean);
-      const cleanTypes = eventForm.payload_rules.map(r => r.type);
+      const cleanUrl = destinationUrl.trim() || 'https://webhook.site/test';
+      const finalEventType = eventTypeInput.trim() || '*';
 
-      const cleanFilters = (eventForm.filters || [])
-        .filter(f => f.property && f.property.trim())
-        .map(f => ({
-          scope: f.scope || 'body',
-          property: f.property.trim(),
-          operator: f.operator || 'equals',
-          value: f.value ?? '',
-        }));
+      // Build filter payload (supports both Visual Builder and Developer Code Mode)
+      let currentFilterList = filterConditions;
+      if (filterEditorMode === 'code') {
+        try {
+          const parsed = JSON.parse(filterCodeText);
+          if (Array.isArray(parsed)) {
+            currentFilterList = parsed;
+          }
+        } catch {
+          setFeedback({ type: 'error', message: 'Invalid JSON syntax in Developer Rule Editor. Please fix syntax.' });
+          setSaving(false);
+          return;
+        }
+      }
 
-      const filtersPayload = cleanFilters.length
-        ? (eventForm.filter_strategy === 'or' ? { strategy: 'or', rules: cleanFilters } : cleanFilters)
-        : null;
+      let filtersPayload = null;
+      if (filterEnabled && currentFilterList.length > 0) {
+        const cleanFilters = currentFilterList
+          .filter(f => (f.property || f.key) && (f.property || f.key).trim())
+          .map(f => ({
+            scope: f.scope || 'body',
+            property: (f.property || f.key).trim(),
+            operator: f.operator || 'equals',
+            value: f.value ?? '',
+          }));
+        if (cleanFilters.length > 0) {
+          filtersPayload = filterStrategy === 'or' 
+            ? { strategy: 'or', rules: cleanFilters } 
+            : cleanFilters;
+        }
+      }
+
+      // Build transform payload
+      let transformPayload = null;
+      if (transformEnabled) {
+        if (transformMode === 'visual') {
+          const tMap = {};
+          transformMappings.forEach(m => {
+            if (m.targetKey && m.targetKey.trim()) {
+              tMap[m.targetKey.trim()] = m.sourceToken || '$body';
+            }
+          });
+          transformPayload = {
+            enabled: true,
+            template: tMap
+          };
+        } else {
+          try {
+            transformPayload = {
+              enabled: true,
+              template: JSON.parse(transformTemplate)
+            };
+          } catch {
+            transformPayload = {
+              enabled: true,
+              template: transformTemplate
+            };
+          }
+        }
+      }
+
+      const edsMetadata = {
+        connection_name: connectionName.trim(),
+        source_name: sourceName.trim() || connectionName.trim(),
+        source_type: sourceType,
+        source_auth_type: sourceAuthType,
+        source_signature_header: sourceSignatureHeader.trim() || 'X-Webhook-Signature',
+        destination_name: destinationName.trim() || 'my-api',
+        destination_type: destinationType || 'HTTP',
+        urls: [cleanUrl],
+        rate_limit: {
+          enabled: rateLimitEnabled,
+          rate: Number(rateLimitValue) || 10,
+          period: rateLimitPeriod,
+        },
+        auth: {
+          type: destAuthType,
+          config: {
+            token: destAuthToken,
+            username: destAuthUsername,
+            password: destAuthPassword,
+            api_key: destAuthApiKey,
+            secret: destAuthSecret,
+            header_name: destAuthHeader || 'X-API-Key',
+          },
+        },
+        transform: transformPayload || { enabled: false, template: null },
+        delay: {
+          enabled: delayEnabled,
+          seconds: Number(delaySeconds) || 0,
+        },
+        retry_policy: {
+          enabled: retryEnabled,
+          max_retries: Number(retryMaxAttempts) || 5,
+          base_delay: Number(retryInterval) || 30,
+          strategy: 'exponential_jitter',
+        },
+        filters: filtersPayload,
+        discovered_keys: liveDiscoveredKeys
+      };
 
       let updatedConfigs = [];
 
       if (editingConfigId) {
         // Update existing rule
         updatedConfigs = eventConfigs.map((ec) => {
-          if (ec.id === editingConfigId || ec.event_type === editingConfigId) {
+          if (ec.id === editingConfigId) {
             return {
-              event_type: eventForm.event_type.trim(),
-              target_urls: safeUrls,
-              payload_keys: cleanKeys,
-              payload_types: cleanTypes,
+              id: ec.id,
+              event_type: finalEventType,
+              target_urls: [cleanUrl],
+              target_url: cleanUrl,
               filters: filtersPayload,
-              is_active: eventForm.is_active,
+              metadata_json: edsMetadata,
+              is_active: isActive,
             };
           }
           return {
+            id: ec.id,
             event_type: ec.event_type,
-            target_urls: Array.isArray(ec.target_urls) && ec.target_urls.length ? ec.target_urls : (Array.isArray(ec.metadata_json?.urls) && ec.metadata_json.urls.length ? ec.metadata_json.urls : [ec.target_url]),
-            payload_keys: ec.payload_keys || ec.metadata_json?.payload_keys || ['event.id'],
-            payload_types: ec.payload_types || ec.metadata_json?.payload_types || ['string'],
+            target_urls: Array.isArray(ec.target_urls) && ec.target_urls.length ? ec.target_urls : [ec.target_url],
+            target_url: ec.target_url,
             filters: ec.filters || ec.metadata_json?.filters || null,
+            metadata_json: ec.metadata_json || {},
             is_active: ec.is_active ?? true,
           };
         });
       } else {
         // Append new rule
         const existingList = eventConfigs.map((ec) => ({
+          id: ec.id,
           event_type: ec.event_type,
-          target_urls: Array.isArray(ec.target_urls) && ec.target_urls.length ? ec.target_urls : (Array.isArray(ec.metadata_json?.urls) && ec.metadata_json.urls.length ? ec.metadata_json.urls : [ec.target_url]),
-          payload_keys: ec.payload_keys || ec.metadata_json?.payload_keys || ['event.id'],
-          payload_types: ec.payload_types || ec.metadata_json?.payload_types || ['string'],
+          target_urls: Array.isArray(ec.target_urls) && ec.target_urls.length ? ec.target_urls : [ec.target_url],
+          target_url: ec.target_url,
           filters: ec.filters || ec.metadata_json?.filters || null,
+          metadata_json: ec.metadata_json || {},
           is_active: ec.is_active ?? true,
         }));
 
         updatedConfigs = [
           ...existingList,
           {
-            event_type: eventForm.event_type.trim(),
-            target_urls: safeUrls,
-            payload_keys: cleanKeys,
-            payload_types: cleanTypes,
+            event_type: finalEventType,
+            target_urls: [cleanUrl],
+            target_url: cleanUrl,
             filters: filtersPayload,
-            is_active: eventForm.is_active,
+            metadata_json: edsMetadata,
+            is_active: isActive,
           },
         ];
       }
@@ -379,62 +725,39 @@ export default function EventConfigTab({ project, onRefresh }) {
 
       setFeedback({ 
         type: 'success', 
-        message: `✓ Event routing rule "${eventForm.event_type}" ${editingConfigId ? 'updated' : 'configured'} successfully!` 
+        message: `✓ Connection "${connectionName}" (${finalEventType}) saved successfully!` 
       });
       setShowModal(false);
       if (onRefresh) onRefresh();
     } catch (err) {
-      setFeedback({ type: 'error', message: err.message || 'Failed to save event rule.' });
+      const detail = err.response?.data?.detail;
+      const msg = typeof detail === 'string'
+        ? detail
+        : (Array.isArray(detail) ? detail.map(d => d.msg || d.message).join(', ') : err.message);
+      setFeedback({ type: 'error', message: msg || 'Failed to save connection rule.' });
     } finally {
       setSaving(false);
     }
   };
 
-  // Test Webhook Dispatch for this specific event rule
-  const handleTestDispatch = async (eventType, targetUrl) => {
-    if (!project?.id) return;
-    setTestingId(eventType);
-    setFeedback({ type: '', message: '' });
-    try {
-      await apiClient.post(API_ENDPOINTS.WEBHOOKS.INGEST, {
-        project_id: project.id,
-        event_type: eventType,
-        target_url: targetUrl || 'https://api.yourcompany.com/webhooks/test',
-        payload: {
-          test: true,
-          timestamp: new Date().toISOString(),
-          message: `Simulated webhook test dispatch for ${eventType}`
-        }
-      });
-      setFeedback({
-        type: 'success',
-        message: `✓ Test webhook dispatched successfully for event "${eventType}"!`
-      });
-    } catch (err) {
-      setFeedback({ type: 'error', message: err.message || 'Failed to dispatch test webhook.' });
-    } finally {
-      setTestingId(null);
-    }
-  };
-
   const handleToggleEvent = async (e, eventConfig) => {
     e.stopPropagation();
-    setTogglingId(eventConfig.id || eventConfig.event_type);
+    setTogglingId(eventConfig.id);
     setFeedback({ type: '', message: '' });
 
     try {
       const nextActive = !eventConfig.is_active;
       await apiClient.patch(
-        API_ENDPOINTS.PROJECTS.EVENT_UPDATE(project.id, eventConfig.id || eventConfig.event_type),
+        API_ENDPOINTS.PROJECTS.EVENT_UPDATE(project.id, eventConfig.id),
         { is_active: nextActive }
       );
       setFeedback({
         type: 'success',
-        message: `✓ Event "${eventConfig.event_type}" ${nextActive ? 'activated' : 'disabled'}.`,
+        message: `✓ Connection "${eventConfig.metadata_json?.connection_name || eventConfig.event_type}" ${nextActive ? 'activated' : 'disabled'}.`,
       });
       if (onRefresh) onRefresh();
     } catch (err) {
-      setFeedback({ type: 'error', message: err.message || 'Failed to update event state.' });
+      setFeedback({ type: 'error', message: err.message || 'Failed to update connection state.' });
     } finally {
       setTogglingId(null);
     }
@@ -442,17 +765,18 @@ export default function EventConfigTab({ project, onRefresh }) {
 
   const handleDeleteEventConfig = async (e, eventConfigId, eventType) => {
     e.stopPropagation();
-    if (!window.confirm(`Delete event routing rule "${eventType}"?`)) return;
+    if (!window.confirm(`Delete connection "${eventType}"?`)) return;
 
     setSaving(true);
     try {
       const remainingConfigs = eventConfigs
-        .filter((ec) => ec.id !== eventConfigId && ec.event_type !== eventType)
+        .filter((ec) => ec.id !== eventConfigId)
         .map((ec) => ({
           event_type: ec.event_type,
-          target_urls: Array.isArray(ec.target_urls) && ec.target_urls.length ? ec.target_urls : (Array.isArray(ec.metadata_json?.urls) && ec.metadata_json.urls.length ? ec.metadata_json.urls : [ec.target_url]),
-          payload_keys: ec.payload_keys || ec.metadata_json?.payload_keys || ['event.id'],
-          payload_types: ec.payload_types || ec.metadata_json?.payload_types || ['string'],
+          target_urls: Array.isArray(ec.target_urls) && ec.target_urls.length ? ec.target_urls : [ec.target_url],
+          target_url: ec.target_url,
+          filters: ec.filters || ec.metadata_json?.filters || null,
+          metadata_json: ec.metadata_json || {},
           is_active: ec.is_active ?? true,
         }));
 
@@ -460,38 +784,35 @@ export default function EventConfigTab({ project, onRefresh }) {
         event_configs: remainingConfigs,
       });
 
-      setFeedback({ type: 'success', message: `✓ Event rule "${eventType}" deleted.` });
+      setFeedback({ type: 'success', message: `✓ Connection "${eventType}" deleted.` });
       if (onRefresh) onRefresh();
     } catch (err) {
-      setFeedback({ type: 'error', message: err.message || 'Failed to delete event rule.' });
+      setFeedback({ type: 'error', message: err.message || 'Failed to delete connection.' });
     } finally {
       setSaving(false);
     }
   };
 
-  // Generate Sample Pretty JSON string for payload preview
-  const generateSampleJson = () => {
-    const sample = {};
-    eventForm.payload_rules.forEach((r) => {
-      if (!r.key) return;
-      if (r.type === 'number') sample[r.key] = 149.99;
-      else if (r.type === 'boolean') sample[r.key] = true;
-      else if (r.type === 'object') sample[r.key] = { id: 'obj_1' };
-      else if (r.type === 'array') sample[r.key] = ['item_1', 'item_2'];
-      else sample[r.key] = `val_${r.key}_sample`;
-    });
-    return JSON.stringify(sample, null, 2);
+  const getSourceBadge = (type) => {
+    const s = (type || 'GENERIC').toUpperCase();
+    if (s === 'GITHUB') return { icon: '🐙', text: 'GitHub' };
+    if (s === 'STRIPE') return { icon: '⚡', text: 'Stripe' };
+    if (s === 'SHOPIFY') return { icon: '🛍️', text: 'Shopify' };
+    if (s === 'TWILIO') return { icon: '📱', text: 'Twilio' };
+    if (s === 'SLACK') return { icon: '💬', text: 'Slack' };
+    return { icon: '⚙️', text: 'Custom HTTP' };
   };
 
   return (
-    <div className="flex flex-col gap-6 font-sans select-none">
+    <div className="flex flex-col gap-6 font-sans select-none pb-12">
+      
       {/* Toast Alert */}
       {feedback.message && (
         <div
           className={`rounded-2xl p-4 text-xs font-semibold flex items-center justify-between border ${
             feedback.type === 'error'
-              ? 'bg-rose-500/10 text-rose-500 border-rose-500/30'
-              : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border-emerald-500/30'
+              ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+              : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
           }`}
         >
           <div className="flex items-center gap-2">
@@ -504,113 +825,275 @@ export default function EventConfigTab({ project, onRefresh }) {
         </div>
       )}
 
+      {/* ── INBOUND GATEWAY ENDPOINTS HUB (EDS Standard) ── */}
+      <div className="rounded-xl border border-[#1f1f23] bg-[#121214] p-3 shadow-md">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          
+          <div className="flex items-center gap-2">
+            <span className="p-1.5 rounded-lg bg-sky-500/10 text-sky-400">
+              <Globe size={15} />
+            </span>
+            <div>
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                Inbound Webhook Gateway
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">
+                  Online
+                </span>
+              </span>
+            </div>
+          </div>
+
+          {/* Quick Copy Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            
+            {/* GitHub Inbound */}
+            <button
+              type="button"
+              onClick={(e) => handleCopyUrl(e, 'gh_url', `${typeof window !== 'undefined' ? window.location.origin : ''}/v1/github/webhook/${project?.id || ''}`)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-2.5 py-1 text-[11px] font-bold text-sky-200 transition shadow-sm"
+              title="Copy GitHub Webhook URL (Auto-HMAC)"
+            >
+              <span>🐙</span>
+              <span>GitHub URL</span>
+              {copiedUrlKey === 'gh_url' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} className="text-sky-300" />}
+            </button>
+
+            {/* Generic Inbound */}
+            <button
+              type="button"
+              onClick={(e) => handleCopyUrl(e, 'gen_url', `${typeof window !== 'undefined' ? window.location.origin : ''}/v1/hooks/${project?.id || ''}`)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/20 px-2.5 py-1 text-[11px] font-bold text-purple-200 transition shadow-sm"
+              title="Copy Generic Multi-Event Webhook URL (Stripe/Shopify/Custom)"
+            >
+              <span>⚡</span>
+              <span>Generic URL</span>
+              {copiedUrlKey === 'gen_url' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} className="text-purple-300" />}
+            </button>
+
+            {/* Secret Key */}
+            {project?.secret_key && (
+              <button
+                type="button"
+                onClick={(e) => handleCopyUrl(e, 'gh_secret', project.secret_key)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 hover:bg-zinc-700 px-2.5 py-1 text-[11px] font-bold text-zinc-300 transition shadow-sm"
+                title="Copy Project Webhook Secret"
+              >
+                <span>🔑</span>
+                <span>Secret</span>
+                {copiedUrlKey === 'gh_secret' ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} className="text-zinc-400" />}
+              </button>
+            )}
+
+            {/* Toggle Details Accordion */}
+            <button
+              type="button"
+              onClick={() => setInboundHubOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-400 hover:text-white transition ml-1"
+            >
+              <span>{inboundHubOpen ? 'Hide Info' : 'Details'}</span>
+              {inboundHubOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+          </div>
+        </div>
+
+        {/* Collapsible Info Cards */}
+        {inboundHubOpen && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 mt-3 pt-3 border-t border-[#1f1f23]">
+            <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-sky-300">
+                <span>🐙 GitHub Webhook Endpoint</span>
+                <span className="text-[10px] font-mono text-sky-200">Auto-HMAC SHA256</span>
+              </div>
+              <code className="block overflow-x-auto rounded-lg border border-sky-500/20 bg-[#09090b] px-2 py-1.5 font-mono text-[11px] text-sky-200">
+                {typeof window !== 'undefined' ? `${window.location.origin}/v1/github/webhook/${project?.id || ''}` : ''}
+              </code>
+              <p className="text-[10px] text-zinc-400">Put this URL in GitHub repo settings. Secret: <span className="font-mono text-zinc-200">{project?.secret_key?.substring(0, 10)}...</span></p>
+            </div>
+
+            <div className="rounded-xl border border-purple-500/20 bg-purple-500/5 p-3 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-purple-300">
+                <span>⚡ Generic & Provider Endpoint</span>
+                <span className="text-[10px] font-mono text-purple-200">Multi-Event Router</span>
+              </div>
+              <code className="block overflow-x-auto rounded-lg border border-purple-500/20 bg-[#09090b] px-2 py-1.5 font-mono text-[11px] text-purple-200">
+                {typeof window !== 'undefined' ? `${window.location.origin}/v1/hooks/${project?.id || ''}` : ''}
+              </code>
+              <p className="text-[10px] text-zinc-400">Accepts Stripe, Shopify, Twilio, and routes to matching connections automatically.</p>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Header Bar */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[#1f1f23] bg-[#121214] p-6 shadow-xl">
         <div>
           <h2 className="text-lg font-bold tracking-tight text-white flex items-center gap-2">
-            <Sliders className="h-5 w-5 text-emerald-400" />
-            Configured Webhook Events Directory ({eventConfigs.length})
+            <Sliders className="h-5 w-5 text-purple-400" />
+            Connections & Event Routing Pipeline ({eventConfigs.length})
           </h2>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Click any event row below to open its dedicated configuration page & payload schema inspector
+            Route any source to destinations with visual filters, automated key discovery, and payload transforms.
           </p>
         </div>
 
         <button
           type="button"
           onClick={handleOpenAddModal}
-          className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-medium text-white shadow-sm transition active:scale-95 shrink-0"
+          className="inline-flex items-center gap-2 rounded-xl bg-purple-600 hover:bg-purple-500 px-4 py-2.5 text-xs font-bold text-white shadow-lg transition active:scale-95 shrink-0"
         >
           <Plus className="h-4 w-4" />
-          <span>Add New Event Rule</span>
+          <span>+ Create New Connection</span>
         </button>
       </div>
 
-      {/* 🚀 Clean Line-by-Line Stacked Event List (Clickable row to open event detail page!) */}
+      {/* Clean Stacked Connection List */}
       <div className="rounded-2xl border border-[#1f1f23] bg-[#121214] p-6 shadow-xl">
         {eventConfigs.length === 0 ? (
-          <div className="flex h-48 flex-col items-center justify-center text-center text-xs text-zinc-400">
-            <Sliders className="h-8 w-8 text-zinc-400 mb-2" />
-            <p className="font-semibold text-zinc-300">No webhook events configured yet</p>
-            <p className="text-zinc-500 mt-1">Click 'Add New Event Rule' above to create your first event hook.</p>
+          <div className="flex h-48 flex-col items-center justify-center text-center text-xs text-zinc-400 gap-2">
+            <Sliders className="h-8 w-8 text-zinc-500" />
+            <p className="font-semibold text-zinc-300">No routing connections configured yet</p>
+            <p className="text-zinc-500">Click 'Create New Connection' above to configure your first webhook pipeline.</p>
           </div>
         ) : (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-3 max-h-[640px] overflow-y-auto pr-1.5 custom-scrollbar">
             {eventConfigs.map((config) => {
-              const urls = Array.isArray(config.target_urls) && config.target_urls.length
-                ? config.target_urls
-                : (Array.isArray(config.metadata_json?.urls) && config.metadata_json.urls.length
-                  ? config.metadata_json.urls
-                  : [config.target_url || 'https://api.yourcompany.com/webhooks']);
-
-              const keys = config.payload_keys || config.metadata_json?.payload_keys || ['order_id'];
-              const primaryUrl = urls[0] || 'https://api.yourcompany.com/webhooks';
+              const meta = config.metadata_json || {};
+              const sBadge = getSourceBadge(meta.source_type);
+              const target = config.target_url || meta.urls?.[0] || 'https://webhook.site/...';
+              const hasTransform = meta.transform?.enabled;
+              const filterCount = Array.isArray(meta.filters) 
+                ? meta.filters.length 
+                : (meta.filters?.rules ? meta.filters.rules.length : 0);
+              const discoveredCount = Array.isArray(meta.discovered_keys) ? meta.discovered_keys.length : 0;
+              const directUrl = typeof window !== 'undefined' ? `${window.location.origin}/v1/source/${config.id}` : '';
+              const rateLimit = meta.rate_limit?.enabled ? meta.rate_limit : null;
+              const retryPolicy = meta.retry_policy?.enabled !== false ? (meta.retry_policy || { max_retries: 5 }) : null;
 
               return (
                 <div
-                  key={config.id || config.event_type}
+                  key={config.id}
                   onClick={() => handleOpenEditModal(config)}
-                  className="group relative flex items-center justify-between gap-4 rounded-xl border border-[#1f1f23] bg-[#09090b] p-4 shadow-sm hover:border-zinc-700 hover:bg-[#18181b] transition-all duration-150 cursor-pointer"
+                  className="group relative flex flex-col lg:flex-row lg:items-center justify-between gap-4 rounded-xl border border-[#222226] bg-[#0c0c0e] hover:border-purple-500/40 hover:bg-[#121216] px-4 py-3.5 shadow-sm transition-all duration-150 cursor-pointer"
                 >
-                  {/* Left: Event Type Name & Active Status ONLY */}
-                  <div className="flex items-center gap-3.5">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10 text-emerald-400 font-extrabold text-xs shrink-0">
-                      ⚡
+                  {/* Left: Identity (Source Icon + Name + Event Badge + Target URL) */}
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-[#16161a] text-lg shadow-inner">
+                      {sBadge.icon}
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-mono text-sm font-semibold text-white group-hover:text-emerald-400 transition">
-                        {config.event_type}
-                      </span>
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-medium ${
-                        config.is_active ?? true
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                          : 'bg-zinc-800 text-zinc-400'
-                      }`}>
-                        {config.is_active ?? true ? 'Active' : 'Disabled'}
-                      </span>
-                      {/* Filter Rules Badge if present */}
-                      {(() => {
-                        const fCount = Array.isArray(config.filters) ? config.filters.length : (config.filters?.rules?.length || config.metadata_json?.filters?.length || 0);
-                        if (fCount > 0) {
-                          return (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-500/15 text-purple-400 border border-purple-500/30">
-                              <Filter className="h-2.5 w-2.5" />
-                              {fCount} {fCount === 1 ? 'Filter' : 'Filters'} Active
-                            </span>
-                          );
-                        }
-                        return null;
-                      })()}
+                    <div className="flex flex-col min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-white text-sm tracking-tight truncate">
+                          {meta.connection_name || meta.source_name || `Connection #${config.id}`}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-zinc-800/80 text-zinc-300 border border-zinc-700/60">
+                          {config.event_type}
+                        </span>
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          config.is_active ?? true
+                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                            : 'bg-zinc-800 text-zinc-500 border border-zinc-700'
+                        }`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${config.is_active ?? true ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
+                          {config.is_active ?? true ? 'Active' : 'Paused'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-zinc-400 text-xs mt-0.5 truncate">
+                        <Globe size={12} className="text-zinc-500 shrink-0" />
+                        <span className="truncate font-mono text-[11px] text-zinc-400">{target}</span>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Right: Actions */}
-                  <div className="flex items-center justify-end gap-3 shrink-0">
+                  {/* Center: Sleek, Uniform Capability Pills */}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {filterCount > 0 ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-purple-500/10 text-purple-300 border border-purple-500/20" title={`${filterCount} filter conditions active`}>
+                        <Filter size={12} className="text-purple-400" />
+                        <span>{filterCount} {filterCount === 1 ? 'Filter' : 'Filters'}</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-zinc-800/60 text-zinc-400 border border-zinc-700/40" title="Pass-all: No filters active">
+                        <Filter size={11} className="text-zinc-500" />
+                        <span>Pass-All</span>
+                      </span>
+                    )}
+
+                    {hasTransform && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20" title="Payload transformation active">
+                        <Sparkles size={12} className="text-indigo-400" />
+                        <span>Transform</span>
+                      </span>
+                    )}
+
+                    {rateLimit && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-500/10 text-blue-300 border border-blue-500/20" title={`Rate limited to ${rateLimit.rate} requests per ${rateLimit.period}`}>
+                        <Clock size={12} className="text-blue-400" />
+                        <span>{rateLimit.rate}/{rateLimit.period === 'minute' ? 'min' : 'sec'}</span>
+                      </span>
+                    )}
+
+                    {retryPolicy && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/20" title={`Automatic retry up to ${retryPolicy.max_retries || 5} attempts with Dead Letter Queue failover`}>
+                        <RotateCcw size={12} className="text-emerald-400" />
+                        <span>{retryPolicy.max_retries || 5}x DLQ</span>
+                      </span>
+                    )}
+
+                    {discoveredCount > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono text-zinc-400 bg-zinc-800/60 border border-zinc-700/40" title={`${discoveredCount} payload keys auto-discovered from live hits`}>
+                        <Database size={11} className="text-emerald-400" />
+                        <span>{discoveredCount} keys</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Right: Quick Action Controls */}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => handleCopyUrl(e, `dir_${config.id}`, directUrl)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/70 bg-zinc-800/80 hover:bg-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition shadow-sm"
+                      title="Copy Direct Inbound URL for this single connection"
+                    >
+                      {copiedUrlKey === `dir_${config.id}` ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} className="text-zinc-400" />}
+                      <span className="font-mono text-[11px]">
+                        {copiedUrlKey === `dir_${config.id}` ? 'Copied' : `#${config.id}`}
+                      </span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={(e) => handleToggleEvent(e, config)}
-                      className={`inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      className={`inline-flex items-center px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
                         config.is_active ?? true
                           ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20 hover:bg-amber-500/20'
                           : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
                       }`}
                     >
-                      {config.is_active ?? true ? 'Disable' : 'Enable'}
+                      {config.is_active ?? true ? 'Pause' : 'Activate'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleOpenEditModal(config);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/20 px-2.5 py-1.5 text-xs font-bold text-purple-300 transition"
+                      title="Configure Connection Rules"
+                    >
+                      <Edit3 size={13} />
+                      <span>Configure</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={(e) => handleDeleteEventConfig(e, config.id, config.event_type)}
-                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 transition"
-                      title="Delete Event Rule"
+                      className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                      title="Delete Connection"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-
-                    <div className="flex items-center gap-1 text-xs font-bold text-indigo-500 group-hover:translate-x-1 transition-transform pl-1">
-                      <span>Configure</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </div>
                   </div>
                 </div>
               );
@@ -619,610 +1102,907 @@ export default function EventConfigTab({ project, onRefresh }) {
         )}
       </div>
 
-      {/* 🛠️ DEDICATED EVENT CONFIGURATION & SCHEMA PAGE / MODAL */}
+      {/* 🛠️ VISUAL CONNECTION & NO-CODE FILTER/TRANSFORM BUILDER MODAL */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 sm:p-4">
-          <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 custom-scrollbar">
-            <div className="sticky top-0 z-10 -mx-5 mb-4 flex items-center justify-between border-b border-zinc-100 bg-white/95 px-5 py-4 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4">
+          <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl border border-[#2e2e34] bg-[#121214] p-5 shadow-2xl text-zinc-200 custom-scrollbar">
+            
+            {/* Modal Header */}
+            <div className="sticky top-0 z-10 -mx-5 mb-5 flex items-center justify-between border-b border-[#1f1f23] bg-[#121214]/95 px-5 py-4 backdrop-blur">
               <div>
-                <h3 className="text-base font-extrabold text-zinc-900 dark:text-white flex items-center gap-2">
-                  <Sliders className="h-5 w-5 text-emerald-500" />
-                  {editingConfigId ? `Event Configuration Page: "${eventForm.event_type}"` : 'Configure New Webhook Event Rule'}
+                <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <Sliders className="h-5 w-5 text-purple-400" />
+                  {editingConfigId ? `Configure Connection: "${connectionName}"` : 'Create Webhook Connection'}
                 </h3>
-                <p className="text-xs text-zinc-400 mt-0.5">Configure target URLs, custom payload keys, and sample schema JSON</p>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Visual No-Code filter conditions, auto key discovery from live hits, and payload transformations.
+                </p>
               </div>
 
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
-                className="text-zinc-400 hover:text-zinc-600 dark:hover:text-white"
+                className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-zinc-800 transition"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <form onSubmit={handleSaveEventConfig} className="space-y-6 text-xs font-sans">
-              {/* Event Type Name */}
-              <div>
-                <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-1">
-                  Event Type Name * (e.g. order.created, user.signup, payment.succeeded)
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. order.created"
-                  value={eventForm.event_type}
-                  onChange={(e) => setEventForm((prev) => ({ ...prev, event_type: e.target.value }))}
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-white font-mono font-bold"
-                />
-              </div>
+              
+              {/* ── 1. GENERAL & SOURCE CONFIGURATION ── */}
+              <div className="rounded-2xl border border-[#1f1f23] bg-[#0c0c0e] p-4 space-y-4">
+                <span className="text-xs font-bold uppercase tracking-wider text-white flex items-center gap-1.5">
+                  <Tag size={14} className="text-purple-400" />
+                  1. Connection Details & Inbound Routing
+                </span>
 
-              {/* 🌐 MULTIPLE TARGET ENDPOINT URLS */}
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-950 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                    <Globe className="h-4 w-4 text-emerald-500" />
-                    Target Destination Endpoint URLs ({eventForm.target_urls.length})
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={handleAddUrl}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Add Target URL</span>
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {eventForm.target_urls.map((url, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <input
-                        type="url"
-                        required
-                        placeholder="https://api.yourcompany.com/webhooks"
-                        value={url}
-                        onChange={(e) => handleUpdateUrl(idx, e.target.value)}
-                        className="flex-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 font-mono text-emerald-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-emerald-400 outline-none focus:border-emerald-500"
-                      />
-                      {eventForm.target_urls.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveUrl(idx)}
-                          className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-xl transition"
-                          title="Remove URL"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* 💻 MULTIPLE PAYLOAD VALIDATION KEYS & TYPES */}
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-950 space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="block font-bold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                    <Code2 className="h-4 w-4 text-indigo-400" />
-                    Expected Payload Validation Keys ({eventForm.payload_rules.length})
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={handleAddPayloadRule}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Add Schema Field</span>
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {eventForm.payload_rules.map((rule, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        required
-                        placeholder="Key Name (e.g. order_id)"
-                        value={rule.key}
-                        onChange={(e) => handleUpdatePayloadRule(idx, 'key', e.target.value)}
-                        className="flex-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 font-mono text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-white"
-                      />
-
-                      <select
-                        value={rule.type}
-                        onChange={(e) => handleUpdatePayloadRule(idx, 'type', e.target.value)}
-                        className="w-32 rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-white"
-                      >
-                        <option value="string">string</option>
-                        <option value="number">number</option>
-                        <option value="boolean">boolean</option>
-                        <option value="object">object</option>
-                        <option value="array">array</option>
-                      </select>
-
-                      {eventForm.payload_rules.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemovePayloadRule(idx)}
-                          className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-xl transition"
-                          title="Remove Key Field"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* 🎯 Dynamic Filter Rules (Hookdeck Enterprise Engine) */}
-              <div className="rounded-2xl border border-purple-500/20 bg-purple-500/5 p-4 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="font-bold text-purple-700 dark:text-purple-300 uppercase tracking-wider flex items-center gap-1.5 text-xs">
-                      <Filter className="h-3.5 w-3.5" />
-                      Dynamic Filter Rules (Hookdeck Engine)
+                    <label className="block font-bold text-zinc-300 uppercase tracking-wider mb-1">
+                      Connection Name *
                     </label>
-                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                      Conditionally route or drop webhooks. Evaluate against Body, Headers, or Query params before forwarding.
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. github-production or stripe-payments"
+                      value={connectionName}
+                      onChange={(e) => setConnectionName(e.target.value)}
+                      className="w-full rounded-xl border border-[#2e2e34] bg-[#09090b] px-3.5 py-2.5 text-white font-semibold outline-none focus:border-purple-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-zinc-300 uppercase tracking-wider mb-1">
+                      Routing Event Type (* for wildcard) *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. push, payment_intent.succeeded, or *"
+                      value={eventTypeInput}
+                      onChange={(e) => setEventTypeInput(e.target.value)}
+                      className={`w-full rounded-xl border bg-[#09090b] px-3.5 py-2.5 font-mono font-semibold outline-none transition ${
+                        isEventTypeTaken 
+                          ? 'border-rose-500 text-rose-300 focus:border-rose-400' 
+                          : 'border-[#2e2e34] text-emerald-400 focus:border-purple-500'
+                      }`}
+                    />
+
+                    {isEventTypeTaken && (
+                      <p className="mt-1 text-[11px] font-semibold text-rose-400 flex items-center gap-1">
+                        <AlertTriangle size={12} className="shrink-0" />
+                        <span>Event "{eventTypeInput}" is already routed by another connection. Each connection must route a distinct event type.</span>
+                      </p>
+                    )}
+
+                    {/* Suggestion Chips */}
+                    <div className="flex items-center gap-1 flex-wrap mt-1.5">
+                      <span className="text-[10px] text-zinc-500 font-bold uppercase">Quick Events:</span>
+                      {(PROVIDER_EVENT_SUGGESTIONS[sourceType] || ['push', 'pull_request', 'issues', 'release', '*']).map(ev => {
+                        const isTaken = eventConfigs.some(ec => ec.id !== editingConfigId && ec.event_type.toLowerCase() === ev.toLowerCase());
+                        return (
+                          <button
+                            key={ev}
+                            type="button"
+                            disabled={isTaken}
+                            onClick={() => setEventTypeInput(ev)}
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono transition ${
+                              eventTypeInput === ev
+                                ? 'bg-purple-600 text-white font-bold'
+                                : isTaken
+                                ? 'bg-zinc-900/60 text-zinc-600 line-through cursor-not-allowed border border-zinc-800'
+                                : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700'
+                            }`}
+                            title={isTaken ? `"${ev}" is already handled by another connection` : `Use "${ev}"`}
+                          >
+                            {ev} {isTaken && '(used)'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {editingConfigId && (
+                  <div className="rounded-xl border border-zinc-700/60 bg-zinc-900/80 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                    <div>
+                      <div className="flex items-center gap-1.5 text-zinc-300 font-bold">
+                        <span className="h-2 w-2 rounded-full bg-purple-400" />
+                        <span>Direct Inbound Endpoint:</span>
+                      </div>
+                      <code className="text-[11px] font-mono text-purple-300 mt-0.5 block">
+                        {typeof window !== 'undefined' ? `${window.location.origin}/v1/source/${editingConfigId}` : ''}
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => handleCopyUrl(e, 'modal_direct_url', `${typeof window !== 'undefined' ? window.location.origin : ''}/v1/source/${editingConfigId}`)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/20 px-3 py-1.5 text-xs font-bold text-purple-200 transition shrink-0"
+                    >
+                      {copiedUrlKey === 'modal_direct_url' ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                      <span>{copiedUrlKey === 'modal_direct_url' ? 'Copied!' : 'Copy Direct URL'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Scrollable Provider Source Card Selector */}
+                <div className="space-y-1.5">
+                  <label className="block font-bold text-zinc-300 uppercase tracking-wider text-[11px]">
+                    Select Source Platform (Scroll to explore)
+                  </label>
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1.5 pt-0.5 custom-scrollbar">
+                    {[
+                      { id: 'GITHUB', name: 'GitHub', icon: '🐙', sig: 'X-Hub-Signature-256', auth: 'HMAC' },
+                      { id: 'STRIPE', name: 'Stripe', icon: '⚡', sig: 'Stripe-Signature', auth: 'HMAC' },
+                      { id: 'SHOPIFY', name: 'Shopify', icon: '🛍️', sig: 'X-Shopify-Hmac-SHA256', auth: 'HMAC' },
+                      { id: 'TWILIO', name: 'Twilio', icon: '📱', sig: 'X-Twilio-Signature', auth: 'NONE' },
+                      { id: 'SLACK', name: 'Slack', icon: '💬', sig: 'X-Slack-Signature', auth: 'NONE' },
+                      { id: 'PADDLE', name: 'Paddle', icon: '💳', sig: 'Paddle-Signature', auth: 'HMAC' },
+                      { id: 'SENDGRID', name: 'SendGrid', icon: '✉️', sig: 'X-Twilio-Email-Event-Webhook-Signature', auth: 'NONE' },
+                      { id: 'GENERIC', name: 'Custom HTTP', icon: '🌐', sig: 'X-Webhook-Signature', auth: 'NONE' },
+                    ].map((p) => {
+                      const isSel = sourceType === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setSourceType(p.id);
+                            setSourceSignatureHeader(p.sig);
+                            if (p.auth) setSourceAuthType(p.auth);
+                          }}
+                          className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                            isSel
+                              ? 'border-purple-500 bg-purple-500/20 text-white shadow-md shadow-purple-500/10'
+                              : 'border-[#222226] bg-[#09090b] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                          }`}
+                        >
+                          <span className="text-base">{p.icon}</span>
+                          <span>{p.name}</span>
+                          {isSel && <Check size={12} className="text-purple-400" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block font-bold text-zinc-300 uppercase tracking-wider mb-1">Source Verification</label>
+                    <select 
+                      value={sourceAuthType} 
+                      onChange={(e) => setSourceAuthType(e.target.value)}
+                      className="w-full rounded-xl border border-[#2e2e34] bg-[#09090b] px-3.5 py-2.5 text-white font-medium outline-none focus:border-purple-500"
+                    >
+                      <option value="HMAC">🔒 HMAC-SHA256 Signature (GitHub / Stripe Standard)</option>
+                      <option value="HMAC_API_KEY">🛡️ HMAC-SHA256 + Project API Key</option>
+                      <option value="API_KEY">🔑 Project API Key Only</option>
+                      <option value="NONE">🔓 No Verification</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-zinc-300 uppercase tracking-wider mb-1">Signature Header</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. X-Hub-Signature-256"
+                      value={sourceSignatureHeader}
+                      onChange={(e) => setSourceSignatureHeader(e.target.value)}
+                      className="w-full rounded-xl border border-[#2e2e34] bg-[#09090b] px-3.5 py-2.5 font-mono text-zinc-200 outline-none focus:border-purple-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* ── 2. DESTINATION SETTINGS ── */}
+              <div className="rounded-2xl border border-blue-500/20 bg-blue-500/5 p-4 space-y-4">
+                <span className="text-xs font-bold uppercase tracking-wider text-blue-300 flex items-center gap-1.5">
+                  <Globe size={14} className="text-blue-400" />
+                  2. Forwarding Destination & Rate Limiting
+                </span>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block font-bold text-zinc-300 uppercase tracking-wider text-[11px] mb-1">
+                      Destination Name
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. backend-webhook-receiver"
+                      value={destinationName}
+                      onChange={(e) => setDestinationName(e.target.value)}
+                      className="w-full rounded-xl border border-[#2e2e34] bg-[#09090b] px-3.5 py-2 text-white outline-none focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-zinc-300 uppercase tracking-wider text-[11px] mb-1">
+                      Forwarding Target URL *
+                    </label>
+                    <input
+                      type="url"
+                      required
+                      placeholder="https://webhook.site/..."
+                      value={destinationUrl}
+                      onChange={(e) => setDestinationUrl(e.target.value)}
+                      className="w-full rounded-xl border border-[#2e2e34] bg-[#09090b] px-3.5 py-2 font-mono text-emerald-400 outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Delivery Control: Rate Limiting & DLQ Retry Policy */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  {/* Egress Rate Limiting */}
+                  <div className="rounded-xl border border-[#1f1f23] bg-[#09090b] p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Clock size={14} className="text-blue-400" />
+                        <div>
+                          <div className="text-xs font-bold text-white">Egress Rate Limiting</div>
+                          <div className="text-[10px] text-zinc-400">Limit outbound request throughput</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setRateLimitEnabled(!rateLimitEnabled)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                          rateLimitEnabled ? 'bg-blue-600' : 'bg-zinc-700'
+                        }`}
+                      >
+                        <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${rateLimitEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
+                      </button>
+                    </div>
+
+                    {rateLimitEnabled && (
+                      <div className="flex items-center gap-2 pt-1 border-t border-zinc-800/80">
+                        <span className="text-[11px] text-zinc-400">Max rate:</span>
+                        <input
+                          type="number"
+                          min="1"
+                          max="1000"
+                          value={rateLimitValue}
+                          onChange={(e) => setRateLimitValue(Math.max(1, parseInt(e.target.value) || 1))}
+                          className="w-16 rounded-lg border border-[#2e2e34] bg-zinc-900 px-2 py-1 text-center font-mono font-bold text-xs text-white"
+                        />
+                        <select
+                          value={rateLimitPeriod}
+                          onChange={(e) => setRateLimitPeriod(e.target.value)}
+                          className="rounded-lg border border-[#2e2e34] bg-zinc-900 px-2 py-1 text-xs text-zinc-300"
+                        >
+                          <option value="second">/ second</option>
+                          <option value="minute">/ minute</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* DLQ & Exponential Retry Policy */}
+                  <div className="rounded-xl border border-[#1f1f23] bg-[#09090b] p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <RotateCcw size={14} className="text-emerald-400" />
+                        <div>
+                          <div className="text-xs font-bold text-white">Automatic DLQ & Retry Policy</div>
+                          <div className="text-[10px] text-zinc-400">Exponential backoff & DLQ failover</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setRetryEnabled(!retryEnabled)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                          retryEnabled ? 'bg-emerald-600' : 'bg-zinc-700'
+                        }`}
+                      >
+                        <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${retryEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
+                      </button>
+                    </div>
+
+                    {retryEnabled && (
+                      <div className="space-y-2 pt-1 border-t border-zinc-800/80">
+                        <div className="flex items-center gap-3 text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] text-zinc-400">Retries:</span>
+                            <select
+                              value={retryMaxAttempts}
+                              onChange={(e) => setRetryMaxAttempts(Number(e.target.value))}
+                              className="rounded-lg border border-[#2e2e34] bg-zinc-900 px-2 py-1 font-mono text-xs text-emerald-300"
+                            >
+                              {[1, 2, 3, 5, 7, 10].map(n => (
+                                <option key={n} value={n}>{n} attempts</option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] text-zinc-400">Interval:</span>
+                            <select
+                              value={retryInterval}
+                              onChange={(e) => setRetryInterval(Number(e.target.value))}
+                              className="rounded-lg border border-[#2e2e34] bg-zinc-900 px-2 py-1 font-mono text-xs text-zinc-300"
+                            >
+                              <option value="5">5s initial</option>
+                              <option value="15">15s initial</option>
+                              <option value="30">30s initial</option>
+                              <option value="60">60s initial</option>
+                              <option value="120">120s initial</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/20 px-2 py-1 text-[10px] text-emerald-300/90 flex items-center gap-1.5">
+                          <ShieldAlert size={12} className="shrink-0 text-emerald-400" />
+                          <span>Failing hits after {retryMaxAttempts} retries auto-route to Dead Letter Queue (DLQ).</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* ── 3. DYNAMIC FILTER CONDITIONS (DUAL MODE: VISUAL BUILDER + DEVELOPER JSON CODE) ── */}
+              <div className="rounded-2xl border border-purple-500/30 bg-purple-500/5 p-4 space-y-4">
+                
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-500/20 pb-2.5">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
+                      <Filter size={14} className="text-purple-400" />
+                      3. Dynamic Filter Conditions & Routing Rules
+                    </span>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      Deliver to destination only when incoming payload matches your condition logic.
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {/* Strategy toggle */}
-                    <div className="flex items-center rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-0.5 text-[11px]">
+                    {/* Dual Mode Switch: Visual No-Code vs Developer JSON */}
+                    <div className="flex items-center rounded-lg border border-[#2e2e34] bg-[#09090b] p-0.5 text-[11px]">
                       <button
                         type="button"
-                        onClick={() => setEventForm(prev => ({ ...prev, filter_strategy: 'and' }))}
-                        className={`px-2.5 py-1 rounded-md font-semibold transition ${eventForm.filter_strategy === 'and' ? 'bg-purple-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'}`}
+                        onClick={() => handleSwitchFilterMode('visual')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md font-bold transition ${filterEditorMode === 'visual' ? 'bg-purple-600 text-white shadow' : 'text-zinc-400 hover:text-white'}`}
                       >
-                        Match ALL (AND)
+                        <Sliders size={12} />
+                        <span>Visual No-Code</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setEventForm(prev => ({ ...prev, filter_strategy: 'or' }))}
-                        className={`px-2.5 py-1 rounded-md font-semibold transition ${eventForm.filter_strategy === 'or' ? 'bg-purple-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'}`}
+                        onClick={() => handleSwitchFilterMode('code')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md font-bold transition ${filterEditorMode === 'code' ? 'bg-purple-600 text-white shadow' : 'text-zinc-400 hover:text-white'}`}
                       >
-                        Match ANY (OR)
+                        <Code size={12} />
+                        <span>Developer / JSON</span>
                       </button>
                     </div>
 
-                    {/* Test Playground Toggle Button */}
-                    <button
-                      type="button"
-                      onClick={() => setShowFilterTester(!showFilterTester)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-bold transition text-[11px] ${
-                        showFilterTester
-                          ? 'border-indigo-500 bg-indigo-500/20 text-indigo-300'
-                          : 'border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:border-purple-500'
-                      }`}
-                    >
-                      <FlaskConical className="h-3.5 w-3.5 text-indigo-400" />
-                      <span>{showFilterTester ? 'Hide Tester' : 'Live Filter Tester'}</span>
-                      {showFilterTester ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                    </button>
+                    {/* AND / OR toggle */}
+                    <div className="flex items-center rounded-lg border border-[#2e2e34] bg-[#09090b] p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setFilterStrategy('and')}
+                        className={`px-2.5 py-1 rounded-md font-bold transition ${filterStrategy === 'and' ? 'bg-purple-600 text-white shadow' : 'text-zinc-400 hover:text-white'}`}
+                      >
+                        Match ALL
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFilterStrategy('or')}
+                        className={`px-2.5 py-1 rounded-md font-bold transition ${filterStrategy === 'or' ? 'bg-purple-600 text-white shadow' : 'text-zinc-400 hover:text-white'}`}
+                      >
+                        Match ANY
+                      </button>
+                    </div>
 
                     <button
                       type="button"
-                      onClick={handleAddFilter}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10 px-2.5 py-1.5 font-bold text-purple-600 dark:text-purple-400 hover:bg-purple-500/20 transition text-[11px]"
+                      onClick={() => setShowFilterTester(!showFilterTester)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-xs font-bold hover:bg-indigo-500/30 transition"
                     >
-                      <Plus className="h-3 w-3" />
-                      <span>Add Filter Rule</span>
+                      <FlaskConical size={12} />
+                      <span>{showFilterTester ? 'Hide Tester' : 'Live Tester'}</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Filter Rules List */}
-                {(!eventForm.filters || eventForm.filters.length === 0) ? (
-                  <div className="p-3 text-center rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
-                    No active filter conditions. All incoming payloads for this event type will be delivered.
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {eventForm.filters.map((filter, fIdx) => {
-                      const configuredKeys = (eventForm.payload_rules || []).filter(r => r.key && r.key.trim());
-                      const matchedRule = configuredKeys.find(r => r.key.trim() === (filter.property || '').trim());
-                      const configuredType = matchedRule?.type || null;
-                      const isUnary = ['exists', 'not_exists', 'is_null', 'is_not_null', 'is_empty', 'is_not_empty', 'is_true', 'is_false'].includes(filter.operator);
+                {filterEditorMode === 'visual' ? (
+                  <>
+                    {/* 🔍 DISCOVERED KEYS SCROLLABLE CHIP BAR (FROM LIVE HITS) */}
+                    <div className="space-y-1.5 bg-[#09090b] p-3 rounded-xl border border-[#1f1f23]">
+                      <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                        <span className="font-bold text-zinc-300 flex items-center gap-1">
+                          <Database size={12} className="text-emerald-400" />
+                          {liveDiscoveredKeys.length > 0 ? (
+                            <span className="text-emerald-400">🟢 Captured from Live Webhook Hits ({liveDiscoveredKeys.length} keys captured):</span>
+                          ) : (
+                            <span>Auto-Discovered Schema Keys for {sourceType} (Click to add as condition):</span>
+                          )}
+                        </span>
+                        <span className="font-mono text-[10px] text-zinc-500">
+                          Auto-learn active
+                        </span>
+                      </div>
 
-                      // Check for real-time type mismatches
-                      let typeAlert = null;
-                      if (configuredType && filter.property) {
-                        const rawType = configuredType.toLowerCase();
-                        const op = filter.operator || 'equals';
-                        const val = String(filter.value ?? '').trim();
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
+                        {allDiscoveredKeys.map((dk) => (
+                          <button
+                            key={dk.key}
+                            type="button"
+                            onClick={() => handleAddCondition(dk.key)}
+                            className="px-2.5 py-1 rounded-lg bg-[#141417] hover:bg-purple-600/20 hover:text-purple-300 border border-[#222226] hover:border-purple-500/40 text-[11px] font-mono text-zinc-300 transition flex items-center gap-1 shrink-0"
+                            title={dk.label}
+                          >
+                            <span className="text-purple-400 font-bold">+</span>
+                            <span>{dk.key}</span>
+                            <span className="text-[9px] opacity-60">({dk.type})</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                        if (rawType.includes('str') && ['greater_than', 'less_than', 'gte', 'lte'].includes(op)) {
-                          typeAlert = {
-                            color: 'amber',
-                            text: `Key "${filter.property}" is configured as String, but you selected a numeric operator (${op}). Non-numeric string data will fail evaluation.`
-                          };
-                        } else if ((rawType.includes('num') || rawType.includes('int') || rawType.includes('float')) && 
-                                   val && isNaN(Number(val)) && !isUnary && !['is_type', 'in', 'not_in', 'regex'].includes(op)) {
-                          typeAlert = {
-                            color: 'rose',
-                            text: `Key "${filter.property}" is configured as Number, but entered value "${val}" is not a valid number.`
-                          };
-                        } else if (rawType.includes('bool') && val && !['true', 'false', '1', '0'].includes(val.toLowerCase()) && !isUnary && op !== 'is_type') {
-                          typeAlert = {
-                            color: 'purple',
-                            text: `Key "${filter.property}" is configured as Boolean. Enter "true" or "false", or use operator "is true / is false".`
-                          };
-                        }
-                      }
+                    {/* VISUAL CONDITION ROWS */}
+                    {filterConditions.length === 0 ? (
+                      <div className="p-4 rounded-xl border border-dashed border-[#2e2e34] bg-[#09090b] text-center space-y-2">
+                        <p className="text-xs text-zinc-400">
+                          No filter conditions added. Webhooks matching event type <strong>"{eventTypeInput}"</strong> will pass through unconditionally.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleAddCondition()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 text-xs font-bold border border-purple-500/40 transition"
+                        >
+                          <Plus size={13} />
+                          <span>+ Add First Condition Rule</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="max-h-72 overflow-y-auto space-y-2 pr-1.5 custom-scrollbar">
+                          {filterConditions.map((cond, idx) => {
+                            const isUnary = ['is_empty', 'is_not_empty', 'is_null', 'is_not_null', 'is_true', 'is_false'].includes(cond.operator);
 
-                      return (
-                        <div key={fIdx} className="space-y-1.5 bg-white dark:bg-zinc-900 p-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-sm">
-                          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                            {/* Scope Selector */}
-                            <select
-                              value={filter.scope || 'body'}
-                              onChange={(e) => {
-                                handleUpdateFilter(fIdx, 'scope', e.target.value);
-                                if (e.target.value === 'body' && configuredKeys.length > 0) {
-                                  handleUpdateFilter(fIdx, 'property', configuredKeys[0].key);
-                                  handleUpdateFilter(fIdx, 'isCustom', false);
-                                }
-                              }}
-                              className="w-28 rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 font-sans font-bold text-xs text-purple-600 dark:text-purple-400 outline-none focus:border-purple-500 shrink-0"
-                            >
-                              <option value="body">📦 Body</option>
-                              <option value="headers">🏷️ Headers</option>
-                              <option value="query">🔍 Query</option>
-                            </select>
+                            return (
+                              <div key={idx} className="p-2.5 rounded-xl border border-[#2e2e34] bg-[#09090b] flex flex-wrap md:flex-nowrap items-center gap-2">
+                                
+                                {/* Scope */}
+                                <select
+                                  value={cond.scope || 'body'}
+                                  onChange={(e) => handleUpdateCondition(idx, 'scope', e.target.value)}
+                                  className="w-24 rounded-lg border border-[#2e2e34] bg-zinc-900 px-2 py-1.5 text-xs text-purple-300 font-bold outline-none shrink-0"
+                                >
+                                  <option value="body">📦 Body</option>
+                                  <option value="headers">🏷️ Header</option>
+                                  <option value="query">🔍 Query</option>
+                                </select>
 
-                            {/* Property Selector: Dropdown from Schema Keys OR Custom dot-path input */}
-                            {filter.scope === 'body' ? (
-                              !filter.isCustom && configuredKeys.length > 0 ? (
-                                <div className="flex-1 min-w-[180px] flex items-center gap-1.5">
-                                  <select
-                                    value={matchedRule ? filter.property : '__custom__'}
-                                    onChange={(e) => {
-                                      if (e.target.value === '__custom__') {
-                                        handleUpdateFilter(fIdx, 'isCustom', true);
-                                      } else {
-                                        handleUpdateFilter(fIdx, 'property', e.target.value);
-                                        handleUpdateFilter(fIdx, 'isCustom', false);
-                                      }
-                                    }}
-                                    className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
-                                  >
-                                    <optgroup label="Configured Payload Keys">
-                                      {configuredKeys.map((rule, rIdx) => (
-                                        <option key={rIdx} value={rule.key}>
-                                          {rule.key} ({rule.type})
-                                        </option>
-                                      ))}
-                                    </optgroup>
-                                    <optgroup label="Custom Dot-Path">
-                                      <option value="__custom__">✏️ Custom property path...</option>
-                                    </optgroup>
-                                  </select>
-
-                                  {configuredType && (
-                                    <span className={`text-[10px] font-mono font-semibold px-2 py-1 rounded-md border shrink-0 ${
-                                      configuredType.includes('num') || configuredType.includes('int') || configuredType.includes('float')
-                                        ? 'bg-amber-500/10 text-amber-500 border-amber-500/20'
-                                        : configuredType.includes('bool')
-                                        ? 'bg-purple-500/10 text-purple-400 border-purple-500/20'
-                                        : configuredType.includes('arr') || configuredType.includes('list')
-                                        ? 'bg-blue-500/10 text-blue-400 border-blue-500/20'
-                                        : configuredType.includes('obj')
-                                        ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20'
-                                        : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                                    }`}>
-                                      {configuredType}
-                                    </span>
-                                  )}
-
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUpdateFilter(fIdx, 'isCustom', true)}
-                                    title="Type custom dot-notation path"
-                                    className="p-1 text-zinc-400 hover:text-purple-400 rounded transition shrink-0"
-                                  >
-                                    <Edit3 size={13} />
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="flex-1 min-w-[180px] flex items-center gap-1.5">
+                                {/* Property Selector / Autocomplete with DataList */}
+                                <div className="flex-1 min-w-[180px] relative">
                                   <input
                                     type="text"
                                     required
-                                    placeholder="key path (e.g. status, user.id)"
-                                    value={filter.property}
-                                    onChange={(e) => handleUpdateFilter(fIdx, 'property', e.target.value)}
-                                    className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
+                                    list="discovered-keys-datalist"
+                                    placeholder="Key path (e.g. ref, user.id, order_id)"
+                                    value={cond.property}
+                                    onChange={(e) => handleUpdateCondition(idx, 'property', e.target.value)}
+                                    className="w-full rounded-lg border border-[#2e2e34] bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-purple-500"
                                   />
-                                  {configuredKeys.length > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        handleUpdateFilter(fIdx, 'isCustom', false);
-                                        if (!matchedRule && configuredKeys.length > 0) {
-                                          handleUpdateFilter(fIdx, 'property', configuredKeys[0].key);
-                                        }
-                                      }}
-                                      title="Pick from configured keys"
-                                      className="text-[11px] font-sans font-semibold text-purple-500 dark:text-purple-400 hover:underline px-1.5 py-0.5 shrink-0"
-                                    >
-                                      Select Key
-                                    </button>
-                                  )}
+                                  <datalist id="discovered-keys-datalist">
+                                    {allDiscoveredKeys.map((dk) => (
+                                      <option key={dk.key} value={dk.key}>{dk.label || dk.key} ({dk.type})</option>
+                                    ))}
+                                    <option value="X-GitHub-Event">Header: X-GitHub-Event</option>
+                                    <option value="Content-Type">Header: Content-Type</option>
+                                    <option value="User-Agent">Header: User-Agent</option>
+                                    <option value="Authorization">Header: Authorization</option>
+                                  </datalist>
                                 </div>
-                              )
-                            ) : filter.scope === 'headers' ? (
-                              <input
-                                type="text"
-                                required
-                                placeholder="header (e.g. x-event, content-type)"
-                                value={filter.property}
-                                onChange={(e) => handleUpdateFilter(fIdx, 'property', e.target.value)}
-                                className="flex-1 min-w-[150px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
-                              />
-                            ) : (
-                              <input
-                                type="text"
-                                required
-                                placeholder="param (e.g. source, env)"
-                                value={filter.property}
-                                onChange={(e) => handleUpdateFilter(fIdx, 'property', e.target.value)}
-                                className="flex-1 min-w-[150px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
-                              />
-                            )}
 
-                            {/* Operator Selector with Coding Optgroups */}
-                            <select
-                              value={filter.operator || 'equals'}
-                              onChange={(e) => handleUpdateFilter(fIdx, 'operator', e.target.value)}
-                              className="w-44 rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500 shrink-0"
-                            >
-                              <optgroup label="Coding Comparisons">
-                                <option value="equals">== (equals)</option>
-                                <option value="not_equals">!= (not equals)</option>
-                                <option value="greater_than">&gt; (greater than)</option>
-                                <option value="less_than">&lt; (less than)</option>
-                                <option value="gte">&gt;= (greater or eq)</option>
-                                <option value="lte">&lt;= (less or eq)</option>
-                              </optgroup>
-                              <optgroup label="Text & String Methods">
-                                <option value="contains">contains</option>
-                                <option value="not_contains">not contains</option>
-                                <option value="starts_with">starts with</option>
-                                <option value="ends_with">ends with</option>
-                                <option value="regex">regex pattern</option>
-                              </optgroup>
-                              <optgroup label="Lists & Arrays">
-                                <option value="in">is in (list)</option>
-                                <option value="not_in">is not in (list)</option>
-                              </optgroup>
-                              <optgroup label="Null, Presence & Types">
-                                <option value="exists">exists</option>
-                                <option value="not_exists">not exists</option>
-                                <option value="is_null">is null</option>
-                                <option value="is_not_null">is not null</option>
-                                <option value="is_empty">is empty</option>
-                                <option value="is_not_empty">is not empty</option>
-                                <option value="is_true">is true</option>
-                                <option value="is_false">is false</option>
-                                <option value="is_type">typeof (type check)</option>
-                              </optgroup>
-                            </select>
+                                {/* Complete A-to-Z Operators */}
+                                <select
+                                  value={cond.operator || 'equals'}
+                                  onChange={(e) => handleUpdateCondition(idx, 'operator', e.target.value)}
+                                  className="w-44 rounded-lg border border-[#2e2e34] bg-zinc-900 px-2 py-1.5 font-mono text-xs text-zinc-200 outline-none focus:border-purple-500 shrink-0"
+                                >
+                                  <optgroup label="── Equality & Comparisons ──">
+                                    <option value="equals">== (equals)</option>
+                                    <option value="not_equals">!= (not equals)</option>
+                                    <option value="greater_than">&gt; (greater than)</option>
+                                    <option value="greater_than_or_equal">&gt;= (greater or equal)</option>
+                                    <option value="less_than">&lt; (less than)</option>
+                                    <option value="less_than_or_equal">&lt;= (less or equal)</option>
+                                  </optgroup>
+                                  <optgroup label="── String & Patterns ──">
+                                    <option value="contains">contains (substring/item)</option>
+                                    <option value="not_contains">not contains</option>
+                                    <option value="starts_with">starts with</option>
+                                    <option value="ends_with">ends with</option>
+                                    <option value="regex">regex pattern (e.g. ^v[0-9]+)</option>
+                                  </optgroup>
+                                  <optgroup label="── Set & List Membership ──">
+                                    <option value="in">in list (a, b, c)</option>
+                                    <option value="not_in">not in list</option>
+                                  </optgroup>
+                                  <optgroup label="── Existence & Types ──">
+                                    <option value="exists">exists (is present)</option>
+                                    <option value="not_exists">does not exist (missing)</option>
+                                    <option value="is_not_empty">is not empty</option>
+                                    <option value="is_empty">is empty</option>
+                                    <option value="is_true">is true (boolean)</option>
+                                    <option value="is_false">is false (boolean)</option>
+                                  </optgroup>
+                                </select>
 
-                            {/* Value Input */}
-                            {isUnary ? (
-                              <div className="flex-1 min-w-[120px] px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800/60 text-zinc-400 font-mono text-[11px] italic text-center">
-                                no value needed
+                                {/* Value Input with operator-aware placeholder */}
+                                {!isUnary ? (
+                                  <div className="flex-1 min-w-[140px]">
+                                    <input
+                                      type="text"
+                                      placeholder={
+                                        cond.operator === 'in' || cond.operator === 'not_in'
+                                          ? 'main, staging, dev'
+                                          : cond.operator === 'regex'
+                                          ? '^prod-[0-9]+'
+                                          : 'value (e.g. refs/heads/main)'
+                                      }
+                                      value={cond.value}
+                                      onChange={(e) => handleUpdateCondition(idx, 'value', e.target.value)}
+                                      className="w-full rounded-lg border border-[#2e2e34] bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-emerald-400 outline-none focus:border-purple-500"
+                                    />
+                                  </div>
+                                ) : (
+                                  <div className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg bg-zinc-900 text-zinc-500 font-mono text-[11px] italic text-center">
+                                    no value needed
+                                  </div>
+                                )}
+
+                                {/* Remove button */}
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveCondition(idx)}
+                                  className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition shrink-0"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
                               </div>
-                            ) : filter.operator === 'is_type' ? (
-                              <select
-                                value={filter.value || 'string'}
-                                onChange={(e) => handleUpdateFilter(fIdx, 'value', e.target.value)}
-                                className="flex-1 min-w-[120px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
-                              >
-                                <option value="string">string</option>
-                                <option value="number">number</option>
-                                <option value="boolean">boolean</option>
-                                <option value="array">array / list</option>
-                                <option value="object">object / dict</option>
-                              </select>
-                            ) : (
-                              <input
-                                type="text"
-                                placeholder={
-                                  ['in', 'not_in'].includes(filter.operator)
-                                    ? 'comma-separated (e.g. paid, active)'
-                                    : filter.operator === 'regex'
-                                    ? 'regex (e.g. ^ord_\\d+$)'
-                                    : (configuredType && (configuredType.includes('num') || configuredType.includes('int') || configuredType.includes('float')))
-                                    ? 'numeric (e.g. 100, 49.99)'
-                                    : (configuredType && configuredType.includes('bool'))
-                                    ? 'true or false'
-                                    : 'value (e.g. active, 100)'
-                                }
-                                value={filter.value ?? ''}
-                                onChange={(e) => handleUpdateFilter(fIdx, 'value', e.target.value)}
-                                className="flex-1 min-w-[130px] rounded-lg border border-zinc-200 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-900 dark:text-white outline-none focus:border-purple-500"
-                              />
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveFilter(fIdx)}
-                              className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg transition shrink-0"
-                              title="Remove Filter Rule"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-
-                          {/* Real-time Type Mismatch Warning Alert */}
-                          {typeAlert && (
-                            <div className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-[11px] font-sans border ${
-                              typeAlert.color === 'rose'
-                                ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400'
-                                : typeAlert.color === 'purple'
-                                ? 'bg-purple-500/10 border-purple-500/30 text-purple-600 dark:text-purple-400'
-                                : 'bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400'
-                            }`}>
-                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                              <span>
-                                <strong>Type Notice:</strong> {typeAlert.text}
-                              </span>
-                            </div>
-                          )}
+                            );
+                          })}
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
 
-                {/* 🧪 INTERACTIVE IN-MODAL LIVE FILTER TEST PLAYGROUND */}
-                {showFilterTester && (
-                  <div className="rounded-2xl border border-indigo-500/30 bg-[#0d0d12] p-4 space-y-3.5 shadow-lg">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <FlaskConical className="h-4 w-4 text-indigo-400" />
-                        <h4 className="text-xs font-bold text-white uppercase tracking-wider">
-                          Live Filter Test Playground
-                        </h4>
+                        <div className="flex items-center justify-between pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleAddCondition()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 text-xs font-bold border border-purple-500/30 transition"
+                          >
+                            <Plus size={13} />
+                            <span>Add Another Condition</span>
+                          </button>
+
+                          <span className="text-[11px] text-zinc-400 font-mono">
+                            Logic: Deliver IF <strong>{filterStrategy.toUpperCase()}</strong> of the conditions above pass.
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  /* ── DEVELOPER / JSON CODE MODE ── */
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-[#09090b] p-2.5 rounded-xl border border-[#1f1f23]">
+                      <div className="text-[11px] text-zinc-400">
+                        <span className="font-bold text-purple-300">Developer Rule JSON:</span> Directly code dictionary rules with scopes & operators.
+                      </div>
+
+                      {/* Quick Insert Snippet Buttons */}
+                      <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
+                        <span className="text-[10px] text-zinc-500 uppercase font-bold">Presets:</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rule = { scope: 'body', property: 'ref', operator: 'equals', value: 'refs/heads/main' };
+                            try {
+                              const current = JSON.parse(filterCodeText || '[]');
+                              setFilterCodeText(JSON.stringify([...current, rule], null, 2));
+                            } catch {
+                              setFilterCodeText(JSON.stringify([rule], null, 2));
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] font-mono text-purple-300 border border-zinc-700"
+                        >
+                          + Git Branch
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rule = { scope: 'body', property: 'data.object.amount', operator: 'greater_than', value: '5000' };
+                            try {
+                              const current = JSON.parse(filterCodeText || '[]');
+                              setFilterCodeText(JSON.stringify([...current, rule], null, 2));
+                            } catch {
+                              setFilterCodeText(JSON.stringify([rule], null, 2));
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] font-mono text-emerald-300 border border-zinc-700"
+                        >
+                          + Amount &gt; 5000
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rule = { scope: 'body', property: 'action', operator: 'in', value: 'opened, synchronize, reopened' };
+                            try {
+                              const current = JSON.parse(filterCodeText || '[]');
+                              setFilterCodeText(JSON.stringify([...current, rule], null, 2));
+                            } catch {
+                              setFilterCodeText(JSON.stringify([rule], null, 2));
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] font-mono text-blue-300 border border-zinc-700"
+                        >
+                          + In List
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rule = { scope: 'headers', property: 'X-GitHub-Event', operator: 'equals', value: 'push' };
+                            try {
+                              const current = JSON.parse(filterCodeText || '[]');
+                              setFilterCodeText(JSON.stringify([...current, rule], null, 2));
+                            } catch {
+                              setFilterCodeText(JSON.stringify([rule], null, 2));
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] font-mono text-amber-300 border border-zinc-700"
+                        >
+                          + Header
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="relative">
+                      <textarea
+                        rows={8}
+                        value={filterCodeText}
+                        onChange={(e) => setFilterCodeText(e.target.value)}
+                        placeholder={`[\n  {\n    "scope": "body",\n    "property": "ref",\n    "operator": "equals",\n    "value": "refs/heads/main"\n  }\n]`}
+                        className="w-full p-3 rounded-xl border border-zinc-800 bg-[#070709] font-mono text-xs text-emerald-400 outline-none focus:border-purple-500 custom-scrollbar"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px]">
+                      <div>
+                        {(() => {
+                          try {
+                            const parsed = JSON.parse(filterCodeText);
+                            const count = Array.isArray(parsed) ? parsed.length : 1;
+                            return (
+                              <span className="text-emerald-400 font-mono flex items-center gap-1">
+                                <CheckCircle2 size={12} />
+                                <span>Valid JSON ({count} rule{count === 1 ? '' : 's'} defined)</span>
+                              </span>
+                            );
+                          } catch {
+                            return (
+                              <span className="text-rose-400 font-mono flex items-center gap-1">
+                                <AlertTriangle size={12} />
+                                <span>Invalid JSON syntax</span>
+                              </span>
+                            );
+                          }
+                        })()}
                       </div>
 
                       <button
                         type="button"
                         onClick={() => {
-                          setTestPayloadStr(generateSampleJson());
-                          setTestHeadersStr('{\n  "x-source": "stripe",\n  "content-type": "application/json"\n}');
+                          try {
+                            const parsed = JSON.parse(filterCodeText);
+                            setFilterCodeText(JSON.stringify(parsed, null, 2));
+                          } catch {
+                            alert('Cannot format invalid JSON.');
+                          }
                         }}
-                        className="text-[11px] font-semibold text-indigo-400 hover:underline flex items-center gap-1"
+                        className="text-purple-400 hover:text-purple-300 font-mono text-[11px] underline"
                       >
-                        <Sparkles className="h-3 w-3" />
-                        <span>Load Sample Schema Data</span>
+                        Format JSON
                       </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* 🧪 IN-MODAL LIVE TEST PLAYGROUND */}
+                {showFilterTester && (
+                  <div className="rounded-2xl border border-indigo-500/30 bg-[#0d0d12] p-4 space-y-3 shadow-lg">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <FlaskConical className="h-4 w-4 text-indigo-400" />
+                        <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                          Live Condition Tester
+                        </h4>
+                      </div>
+                      <span className="text-[11px] text-zinc-400">Evaluate conditions in real time</span>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Test Payload JSON (Body)
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-1">
+                          Test Payload Body (JSON)
                         </label>
                         <textarea
                           rows={5}
                           value={testPayloadStr}
                           onChange={(e) => setTestPayloadStr(e.target.value)}
-                          className="w-full p-2.5 rounded-xl border border-zinc-800 bg-[#09090b] font-mono text-xs text-zinc-200 outline-none focus:border-indigo-500 custom-scrollbar resize-y"
+                          className="w-full p-2.5 rounded-xl border border-zinc-800 bg-[#09090b] font-mono text-xs text-zinc-200 outline-none focus:border-indigo-500"
                         />
                       </div>
-
                       <div>
-                        <label className="block text-[10px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
-                          Test Headers JSON (Headers)
+                        <label className="block text-[10px] font-bold text-zinc-400 uppercase mb-1">
+                          Test Headers (JSON)
                         </label>
                         <textarea
                           rows={5}
                           value={testHeadersStr}
                           onChange={(e) => setTestHeadersStr(e.target.value)}
-                          className="w-full p-2.5 rounded-xl border border-zinc-800 bg-[#09090b] font-mono text-xs text-zinc-200 outline-none focus:border-indigo-500 custom-scrollbar resize-y"
+                          className="w-full p-2.5 rounded-xl border border-zinc-800 bg-[#09090b] font-mono text-xs text-zinc-200 outline-none focus:border-indigo-500"
                         />
                       </div>
                     </div>
 
                     <div className="flex items-center justify-between pt-1">
                       <span className="text-[11px] text-zinc-500">
-                        Tests current rule list against sample data with exact gateway filter logic
+                        Tests your conditions with the gateway engine
                       </span>
-
                       <button
                         type="button"
                         disabled={evaluatingTest}
                         onClick={handleRunFilterTest}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow transition active:scale-95 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition"
                       >
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        <span>{evaluatingTest ? 'Evaluating...' : 'Evaluate Filters'}</span>
+                        <Play size={13} className="fill-current" />
+                        <span>{evaluatingTest ? 'Testing...' : 'Test Conditions Now'}</span>
                       </button>
                     </div>
 
-                    {/* Test Result Evaluation Card */}
                     {testFilterResult && (
-                      <div className={`p-3.5 rounded-xl border space-y-2.5 font-sans ${
-                        testFilterResult.passed
-                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                          : 'bg-purple-500/10 border-purple-500/30 text-purple-300'
+                      <div className={`p-3 rounded-xl border font-sans text-xs ${
+                        testFilterResult.passed ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-purple-500/10 border-purple-500/30 text-purple-300'
                       }`}>
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            {testFilterResult.passed ? (
-                              <CheckCircle className="h-4 w-4 text-emerald-400" />
-                            ) : (
-                              <Filter className="h-4 w-4 text-purple-400" />
-                            )}
-                            <span className="text-xs font-bold">
-                              {testFilterResult.passed ? '✓ PASSED (ACCEPTED)' : '⊘ FILTERED (DROPPED)'}
-                            </span>
-                          </div>
-                          <span className="text-[11px] font-mono opacity-80">
-                            {testFilterResult.passed ? 'Webhook would be dispatched' : 'Webhook would be dropped without enqueueing'}
-                          </span>
+                        <div className="font-bold flex items-center gap-2">
+                          {testFilterResult.passed ? '✓ PASSED: Webhook would be delivered' : '⊘ FILTERED: Webhook would be dropped'}
                         </div>
-
-                        <p className="text-xs font-mono bg-black/30 p-2 rounded-lg break-all">
-                          {testFilterResult.reason}
-                        </p>
-
-                        {/* Individual Rule Breakdown */}
-                        {testFilterResult.evaluations && testFilterResult.evaluations.length > 0 && (
-                          <div className="space-y-1 pt-1 border-t border-white/10">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 block mb-1">
-                              Rule-by-Rule Breakdown:
-                            </span>
-                            {testFilterResult.evaluations.map((ev, eIdx) => (
-                              <div key={eIdx} className="flex items-center justify-between text-[11px] font-mono bg-black/20 px-2.5 py-1.5 rounded-md">
-                                <div className="flex items-center gap-2">
-                                  {ev.passed ? (
-                                    <span className="text-emerald-400 font-bold">✓</span>
-                                  ) : (
-                                    <span className="text-rose-400 font-bold">✗</span>
-                                  )}
-                                  <span className="text-zinc-300">
-                                    [{ev.rule?.scope || 'body'}] {ev.rule?.property} {ev.rule?.operator} {ev.rule?.value ? `"${ev.rule.value}"` : ''}
-                                  </span>
-                                </div>
-                                <span className={ev.passed ? 'text-emerald-400' : 'text-rose-400'}>
-                                  {ev.reason}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                        <p className="font-mono text-[11px] mt-1 break-words opacity-90">{testFilterResult.reason}</p>
                       </div>
                     )}
                   </div>
                 )}
               </div>
 
-              {/* Event Info Status Card */}
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 text-xs font-mono">
-                <div className="flex items-center gap-3">
-                  <span className="font-extrabold text-zinc-900 dark:text-white">{eventForm.event_type || 'order.done'}</span>
-                  <span className="text-zinc-400">•</span>
-                  <span className="text-indigo-600 dark:text-indigo-400 font-bold">Node #{project?.id || '10'}</span>
+              {/* ── 4. PAYLOAD TRANSFORMATION ENGINE ── */}
+              <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4 space-y-4">
+                
+                <div className="flex items-center justify-between border-b border-emerald-500/20 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-emerald-400" />
+                    <div>
+                      <span className="text-xs font-bold uppercase tracking-wider text-emerald-300 block">
+                        4. Payload Transformation (Format Mutation)
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        Map incoming webhook fields into your destination's required JSON format.
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    {transformEnabled && (
+                      <div className="flex items-center rounded-lg border border-[#2e2e34] bg-[#09090b] p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setTransformMode('visual')}
+                          className={`px-2.5 py-1 rounded-md font-bold transition ${transformMode === 'visual' ? 'bg-emerald-600 text-white shadow' : 'text-zinc-400 hover:text-white'}`}
+                        >
+                          Visual Field Mapper
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTransformMode('json')}
+                          className={`px-2.5 py-1 rounded-md font-bold transition ${transformMode === 'json' ? 'bg-emerald-600 text-white shadow' : 'text-zinc-400 hover:text-white'}`}
+                        >
+                          Raw JSON
+                        </button>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setTransformEnabled(!transformEnabled)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                        transformEnabled ? 'bg-emerald-600' : 'bg-zinc-700'
+                      }`}
+                    >
+                      <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${transformEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
+                    </button>
+                  </div>
                 </div>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                  Active
-                </span>
+
+                {transformEnabled && (
+                  transformMode === 'visual' ? (
+                    <div className="space-y-2.5">
+                      <div className="max-h-60 overflow-y-auto space-y-2 pr-1.5 custom-scrollbar">
+                        {transformMappings.map((mapItem, idx) => (
+                          <div key={idx} className="flex items-center gap-2 bg-[#09090b] p-2.5 rounded-xl border border-[#2e2e34]">
+                            <div className="flex-1">
+                              <label className="text-[10px] font-bold text-zinc-500 uppercase block mb-0.5">
+                                Output JSON Key
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="e.g. branch"
+                                value={mapItem.targetKey}
+                                onChange={(e) => handleUpdateTransformMapping(idx, 'targetKey', e.target.value)}
+                                className="w-full rounded-lg border border-[#2e2e34] bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-emerald-500"
+                              />
+                            </div>
+
+                            <ArrowRight size={14} className="text-zinc-500 shrink-0 mt-3" />
+
+                            <div className="flex-1">
+                              <label className="text-[10px] font-bold text-zinc-500 uppercase block mb-0.5">
+                                Source Token / Field
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="$body.ref, $timestamp, etc."
+                                value={mapItem.sourceToken}
+                                onChange={(e) => handleUpdateTransformMapping(idx, 'sourceToken', e.target.value)}
+                                className="w-full rounded-lg border border-[#2e2e34] bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-emerald-400 outline-none focus:border-emerald-500"
+                              />
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTransformMapping(idx)}
+                              className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition mt-3 shrink-0"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center justify-between pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleAddTransformMapping()}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold border border-emerald-500/30 transition"
+                        >
+                          <Plus size={13} />
+                          <span>Add Field Mapping</span>
+                        </button>
+
+                        <span className="text-[11px] text-zinc-400 font-mono">
+                          Supports <code>$body.path</code>, <code>$event_id</code>, <code>$timestamp</code>
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <textarea
+                        rows={6}
+                        value={transformTemplate}
+                        onChange={(e) => setTransformTemplate(e.target.value)}
+                        className="w-full p-3 rounded-xl border border-[#2e2e34] bg-[#09090b] font-mono text-xs text-emerald-300 outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  )
+                )}
               </div>
 
-              {/* Action Buttons: Cancel & Save/Update */}
-              <div className="pt-4 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-end gap-3">
+              {/* Action Buttons: Cancel & Save */}
+              <div className="pt-4 border-t border-[#1f1f23] flex items-center justify-end gap-3">
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 font-semibold text-zinc-600 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:text-white transition"
+                  className="rounded-xl border border-[#2e2e34] bg-[#09090b] px-4 py-2.5 font-bold text-zinc-400 hover:text-white transition"
                 >
                   Cancel
                 </button>
@@ -1230,15 +2010,17 @@ export default function EventConfigTab({ project, onRefresh }) {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2.5 font-bold text-white shadow-lg transition active:scale-95 disabled:opacity-50"
+                  className="rounded-xl bg-purple-600 hover:bg-purple-500 px-5 py-2.5 font-bold text-white shadow-lg transition active:scale-95 disabled:opacity-50"
                 >
-                  {saving ? 'Saving...' : (editingConfigId ? 'Update Event Configuration' : 'Save Event Rule')}
+                  {saving ? 'Saving...' : (editingConfigId ? 'Update Connection' : 'Save Connection')}
                 </button>
               </div>
+
             </form>
           </div>
         </div>
       )}
+
     </div>
   );
 }

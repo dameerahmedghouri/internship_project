@@ -16,8 +16,7 @@ GATEWAY_PUBLIC_KEY = settings.SYSTEM_PUBLIC_KEY
 # Logger for this module
 logger = logging.getLogger("target_webhook")
 
-# IN-MEMORY IDEMPOTENCY TRACKING
-# Production mein Redis use hoga — yahan test ke liye in-memory set
+# Development in-memory idempotency cache (use Redis in clustered production)
 PROCESSED_EVENTS: set = set()
 
 

@@ -894,7 +894,7 @@ async def get_dlq_items(
     proj_res = await db.execute(proj_stmt)
     projects_map = {row[0]: row[1] for row in proj_res.fetchall()}
 
-    raw_dlq_items = await rabbitmq_manager.peek_dlq_messages(limit=limit)
+    raw_dlq_items = await rabbitmq_manager.peek_dlq_messages(limit=limit, project_id=project_id)
 
     evt_project_map = {}
     default_project_id = list(projects_map.keys())[0] if len(projects_map) == 1 else None
@@ -904,6 +904,7 @@ async def get_dlq_items(
         evt_project_map = {row[0]: row[1] for row in evt_res.fetchall()}
 
     items = []
+    
     for item in raw_dlq_items:
         p_id = item.get("project_id")
         if not p_id:
