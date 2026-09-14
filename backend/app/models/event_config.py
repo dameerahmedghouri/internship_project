@@ -2,7 +2,7 @@ from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, UniqueCons
 from datetime import datetime
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
-from backend.database import Base
+from  database import Base
 
 class EventConfig(Base):
     __tablename__ = "event_configs"
@@ -20,6 +20,7 @@ class EventConfig(Base):
     delete_time = Column(String(16), nullable=True)
     payload_keys = Column(JSONB, nullable=True)
     payload_types = Column(JSONB, nullable=True)
+    filters = Column(JSONB, nullable=True)  # List of filter rules: [{property, operator, value}]
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

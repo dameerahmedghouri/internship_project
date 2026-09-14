@@ -4,7 +4,7 @@ import asyncio
 import json
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives import hashes, serialization
-from backend.config import settings
+from  config import settings
 import logging
 from typing import Optional
 
@@ -16,8 +16,7 @@ GATEWAY_PUBLIC_KEY = settings.SYSTEM_PUBLIC_KEY
 # Logger for this module
 logger = logging.getLogger("target_webhook")
 
-# IN-MEMORY IDEMPOTENCY TRACKING
-# Production mein Redis use hoga — yahan test ke liye in-memory set
+# Development in-memory idempotency cache (use Redis in clustered production)
 PROCESSED_EVENTS: set = set()
 
 
@@ -31,11 +30,13 @@ def verify_gateway_signature(raw_body: bytes, signature_str: Optional[str]) -> b
             logger.warning("Missing X-GATEWAY-SIGNATURE header — rejecting request")
             return False
 
-        if not GATEWAY_PUBLIC_KEY:
+        pub_key_str = settings.SYSTEM_PUBLIC_KEY or GATEWAY_PUBLIC_KEY
+        if not pub_key_str:
             logger.error("SYSTEM_PUBLIC_KEY not configured on target receiver!")
             return False
 
-        public_key = serialization.load_pem_public_key(GATEWAY_PUBLIC_KEY.encode("utf-8"))
+        formatted_public_key = pub_key_str.replace("\\n", "\n")
+        public_key = serialization.load_pem_public_key(formatted_public_key.encode("utf-8"))
 
         try:
             signature_bytes = base64.b64decode(signature_str)

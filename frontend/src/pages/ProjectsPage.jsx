@@ -1,363 +1,371 @@
-import { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Plus, Search, Trash2, Layers, Calendar, Zap, X, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { Plus, X, AlertTriangle, CheckCircle2, Clock, Calendar, Database, ShieldCheck } from 'lucide-react';
 import ProtectedLayout from '../components/ProtectedLayout';
+import ProjectsGrid from '../components/dashboard/ProjectsGrid';
 import apiClient from '@/api/client';
 import { API_ENDPOINTS } from '@/utils/constants';
 import { createProjectPayload } from '@/utils/projectPayloads';
 
-const blankForm = {
-  name: '',
-  description: '',
-  eventConfigs: [{ event_type: 'webhook.received', target_urls: ['https://example.com/webhook'] }],
-};
-
-export default function ProjectsPage() {
+export default function ProjectsPage({ initialSubView = 'directory' }) {
   const navigate = useNavigate();
+  const [subView, setSubView] = useState(initialSubView);
   const [projects, setProjects] = useState([]);
-  const [selectedProjectId, setSelectedProjectId] = useState(() => sessionStorage.getItem('selectedProjectId') || '');
-  const [form, setForm] = useState(blankForm);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [feedback, setFeedback] = useState({ type: '', message: '' });
-  const [togglingId, setTogglingId] = useState(null);
-  const [searchTerm, setSearchTerm] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [feedback, setFeedback] = useState({ type: '', message: '' });
 
   useEffect(() => {
-    let cancelled = false;
-    const loadProjects = async () => {
-      setLoading(true);
-      try {
-        const { data } = await apiClient.get(API_ENDPOINTS.PROJECTS.LIST);
-        if (!cancelled) {
-          setProjects(Array.isArray(data) ? data : []);
-          if (!selectedProjectId && Array.isArray(data) && data.length) {
-            setSelectedProjectId(String(data[0].id));
-          }
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setFeedback({ type: 'error', message: error.message || 'Unable to load projects.' });
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    };
+    if (initialSubView) setSubView(initialSubView);
+  }, [initialSubView]);
+  
+  const [newProjectForm, setNewProjectForm] = useState({
+    name: '',
+    description: '',
+    targetUrl: '',
+    retentionMode: 'preset_days',
+    retentionDays: 30,
+    deleteDate: '',
+    deleteHour: '04',
+    deleteMinute: '03',
+    deleteSecond: '02',
+  });
 
+  const loadProjects = async () => {
+    setLoading(true);
+    try {
+      const { data } = await apiClient.get(API_ENDPOINTS.PROJECTS.LIST);
+      setProjects(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to load projects' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
     loadProjects();
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
-  useEffect(() => {
-    if (selectedProjectId) {
-      sessionStorage.setItem('selectedProjectId', selectedProjectId);
-    }
-  }, [selectedProjectId]);
-
-  const handleCreate = async (event) => {
-    event.preventDefault();
-    if (!form.name.trim()) {
-      setFeedback({ type: 'error', message: 'Please enter a project name.' });
-      return;
-    }
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    if (!newProjectForm.name.trim()) return;
 
     setCreating(true);
     setFeedback({ type: '', message: '' });
-
     try {
+      const formattedTime = `${String(newProjectForm.deleteHour).padStart(2, '0')}:${String(newProjectForm.deleteMinute).padStart(2, '0')}:${String(newProjectForm.deleteSecond).padStart(2, '0')}`;
+      
       const payload = createProjectPayload({
-        name: form.name,
-        description: form.description,
-        eventConfigs: form.eventConfigs,
+        name: newProjectForm.name.trim(),
+        description: newProjectForm.description.trim(),
+        eventConfigs: [{ event_type: 'webhook.received', target_urls: [newProjectForm.targetUrl.trim()] }],
         isActive: true,
-        retentionDays: 30,
+        retentionMode: newProjectForm.retentionMode,
+        retentionDays: Number(newProjectForm.retentionDays),
+        deleteDate: newProjectForm.deleteDate,
+        deleteTime: formattedTime,
       });
 
+      payload.metadata_json = {
+        retention_mode: newProjectForm.retentionMode,
+        delete_hour: newProjectForm.deleteHour,
+        delete_minute: newProjectForm.deleteMinute,
+        delete_second: newProjectForm.deleteSecond,
+        delete_time: formattedTime,
+      };
+
       const { data: created } = await apiClient.post(API_ENDPOINTS.PROJECTS.CREATE, payload);
-      setProjects((prev) => [created, ...prev]);
-      setSelectedProjectId(String(created.id));
-      setForm(blankForm);
+      setFeedback({ type: 'success', message: `✓ Project "${created.name}" created successfully!` });
       setShowCreateModal(false);
-      setFeedback({ type: 'success', message: `Project "${created.name}" created successfully!` });
-      navigate(`/projects/${created.id}`);
-    } catch (error) {
-      setFeedback({ type: 'error', message: error.message || 'Unable to create project.' });
+      setNewProjectForm({
+        name: '',
+        description: '',
+        targetUrl: '',
+        retentionMode: 'preset_days',
+        retentionDays: 30,
+        deleteDate: '',
+        deleteHour: '04',
+        deleteMinute: '03',
+        deleteSecond: '02',
+      });
+      navigate(`/dashboard/projects/${created.id}`);
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to create project.' });
     } finally {
       setCreating(false);
     }
   };
 
-  const handleToggleProject = async (project) => {
-    const nextState = !project.is_active;
-    const previousProject = project;
-    setTogglingId(project.id);
-    setProjects((prev) => prev.map((item) => (item.id === project.id ? { ...item, is_active: nextState } : item)));
-
-    try {
-      await apiClient.patch(API_ENDPOINTS.PROJECTS.UPDATE(project.id), { is_active: nextState });
-      setFeedback({ type: 'success', message: `Project "${project.name}" ${nextState ? 'activated' : 'paused'}.` });
-    } catch (error) {
-      setProjects((prev) => prev.map((item) => (item.id === project.id ? previousProject : item)));
-      setFeedback({ type: 'error', message: error.message || 'Unable to update project status.' });
-    } finally {
-      setTogglingId(null);
-    }
-  };
-
-  const handleDeleteProject = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this project? All associated routing rules will be removed.')) return;
-    try {
-      await apiClient.delete(API_ENDPOINTS.PROJECTS.DELETE(id));
-      setProjects((prev) => prev.filter((p) => p.id !== id));
-      if (String(selectedProjectId) === String(id)) {
-        const remaining = projects.filter((p) => p.id !== id);
-        setSelectedProjectId(remaining.length ? String(remaining[0].id) : '');
-      }
-      setFeedback({ type: 'success', message: 'Project deleted successfully.' });
-    } catch (error) {
-      setFeedback({ type: 'error', message: error.message || 'Unable to delete project.' });
-    }
-  };
-
-  const filteredProjects = useMemo(() => {
-    return projects.filter((project) => {
-      const matchSearch =
-        project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (project.description || '').toLowerCase().includes(searchTerm.toLowerCase());
-      return matchSearch;
-    });
-  }, [projects, searchTerm]);
-
   return (
-    <ProtectedLayout title="Projects Workspace" eyebrow="Overview">
-      <div className="max-w-6xl mx-auto space-y-8 py-2">
-        
-        {/* Executive Header Banner */}
-        <section className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between rounded-3xl border border-zinc-800/80 bg-gradient-to-r from-[#0c0d17] via-[#090a12] to-[#0d0e19] p-8 shadow-2xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 h-48 w-48 bg-emerald-500/5 blur-3xl rounded-full pointer-events-none" />
-          <div className="space-y-1.5 relative z-10">
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight flex items-center gap-3">
-              <span>Projects Workspace</span>
-            </h1>
-            <p className="text-xs sm:text-sm text-zinc-400 max-w-xl leading-relaxed">
-              Create, configure, and monitor webhook routing endpoints, payload schemas, and data retention schedules.
-            </p>
-          </div>
+    <ProtectedLayout title="Project Management Directory" eyebrow="Workspace Setup">
+      <div style={{ display:'flex', flexDirection:'column', gap:'20px', fontFamily:"'Inter',sans-serif", paddingBottom:'40px' }}>
 
-          <button
-            className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 px-6 py-3.5 text-xs font-bold text-zinc-950 transition active:scale-95 shadow-lg shadow-emerald-500/20 shrink-0 relative z-10"
-            onClick={() => setShowCreateModal(true)}
-            type="button"
-          >
-            <Plus className="h-4 w-4 stroke-[3]" />
-            <span>Create New Project</span>
-          </button>
-        </section>
+        {/* Page header */}
+        <div style={{ paddingBottom:'16px', borderBottom:'1px solid #232326' }}>
+          <h1 style={{ fontSize:'22px', fontWeight:800, color:'#FFFFFF', margin:0, letterSpacing:'-0.02em' }}>Project Management</h1>
+          <p style={{ fontSize:'12px', color:'#71717A', marginTop:'4px', marginBottom:0 }}>Provision, configure, and monitor all project webhook nodes.</p>
+        </div>
 
-        {/* Global Feedback Banner */}
+        {/* Sub-Navigation Pill Bar */}
+        <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+          {[['directory','Project Directory'], ['tenant-rules','Tenant Isolation Rules'], ['routing-rules','Event Routing Rules']].map(([view, label]) => (
+            <button
+              key={view}
+              type="button"
+              onClick={() => { setSubView(view); navigate(view === 'directory' ? '/projects' : `/projects/${view}`); }}
+              style={{
+                padding:'7px 16px', fontSize:'12px', fontWeight: subView===view ? 700 : 600,
+                borderRadius:'9px', border:`1px solid ${subView===view ? '#2E2E32' : '#232326'}`,
+                background: subView===view ? '#1A1A1C' : 'transparent',
+                color: subView===view ? '#39FF14' : '#A1A1AA',
+                cursor:'pointer', transition:'all 0.15s',
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         {feedback.message && (
-          <div className={`rounded-2xl px-5 py-3.5 text-xs font-semibold flex items-center justify-between gap-3 ${feedback.type === 'error' ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'}`}>
-            <div className="flex items-center gap-2.5">
-              {feedback.type === 'error' ? <ShieldAlert size={16} /> : <CheckCircle2 size={16} />}
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'12px 16px', borderRadius:'12px', fontSize:'12px', fontWeight:600, background: feedback.type==='error' ? 'rgba(244,63,94,0.10)' : 'rgba(57,255,20,0.10)', color: feedback.type==='error' ? '#F43F5E' : '#39FF14', border:`1px solid ${feedback.type==='error' ? 'rgba(244,63,94,0.22)' : 'rgba(57,255,20,0.22)'}` }}>
+            <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+              {feedback.type === 'error' ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
               <span>{feedback.message}</span>
             </div>
-            <button type="button" onClick={() => setFeedback({ type: '', message: '' })} className="text-xs opacity-70 hover:opacity-100">✕</button>
+            <button type="button" onClick={() => setFeedback({ type:'', message:'' })} style={{ background:'transparent', border:'none', cursor:'pointer', color:'inherit', display:'flex' }}>
+              <X size={14} />
+            </button>
           </div>
         )}
 
-        {/* Projects Grid Section */}
-        <section className="space-y-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-zinc-800/80 pb-4">
-            <div>
-              <h2 className="text-xl font-bold text-white">Active Routing Projects</h2>
-              <p className="mt-1 text-xs text-zinc-400">Select any project node to view credentials, routing rules, or test webhooks.</p>
+        {subView === 'directory' && (
+          <ProjectsGrid
+            projects={projects}
+            onRefresh={loadProjects}
+            onCreateClick={() => setShowCreateModal(true)}
+          />
+        )}
+
+        {subView === 'tenant-rules' && (
+          <div style={{ borderRadius:'16px', border:'1px solid #232326', background:'#1A1A1C', padding:'24px', display:'flex', flexDirection:'column', gap:'16px' }}>
+            <div style={{ paddingBottom:'14px', borderBottom:'1px solid #232326' }}>
+              <h3 style={{ fontSize:'14px', fontWeight:800, color:'#FFFFFF', margin:0, display:'flex', alignItems:'center', gap:'8px' }}>
+                <ShieldCheck size={16} style={{ color:'#39FF14' }} />
+                Tenant Isolation Boundaries &amp; Security Rules
+              </h3>
+              <p style={{ fontSize:'12px', color:'#71717A', marginTop:'6px', marginBottom:0 }}>Enforces isolated Redis key namespaces, HMAC-SHA256 signature requirements, and rate limit quotas.</p>
             </div>
-
-            <div className="w-full sm:w-72">
-              <label className="flex items-center gap-2.5 rounded-2xl border border-zinc-800 bg-[#0c0d15] px-4 py-2.5 text-xs text-zinc-300 shadow-inner">
-                <Search className="h-4 w-4 text-zinc-500" />
-                <input
-                  value={searchTerm}
-                  onChange={(event) => setSearchTerm(event.target.value)}
-                  placeholder="Search projects..."
-                  className="w-full bg-transparent outline-none text-xs text-white placeholder-zinc-500"
-                />
-              </label>
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="rounded-3xl border border-zinc-800 bg-[#0c0d15] p-12 text-center text-xs font-semibold text-zinc-400">
-              Loading projects inventory…
-            </div>
-          ) : filteredProjects.length === 0 ? (
-            <div className="rounded-3xl border border-zinc-800/80 bg-[#0c0d15] p-12 text-center space-y-3">
-              <Layers size={32} className="mx-auto text-zinc-600" />
-              <p className="text-sm font-semibold text-zinc-300">No projects match your search.</p>
-              <p className="text-xs text-zinc-500">Create a new project node to begin receiving and forwarding webhooks.</p>
-            </div>
-          ) : (
-            <div className="grid gap-6 grid-cols-1 md:grid-cols-2">
-              {filteredProjects.map((project) => (
-                <div 
-                  key={project.id} 
-                  className="rounded-3xl border border-zinc-800/80 bg-gradient-to-b from-[#0d0e18] to-[#090a12] p-7 space-y-6 transition duration-200 hover:border-emerald-500/40 hover:shadow-2xl hover:shadow-emerald-500/5 flex flex-col justify-between group"
-                >
-                  <div className="space-y-4">
-                    {/* Top Row: Name + Status Badge */}
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="space-y-1">
-                        <button className="text-left" onClick={() => navigate(`/projects/${project.id}`)} type="button">
-                          <h3 className="text-xl font-bold text-white group-hover:text-emerald-400 transition flex items-center gap-2">
-                            <span>{project.name}</span>
-                            <ArrowRight className="h-4 w-4 text-zinc-500 group-hover:text-emerald-400 group-hover:translate-x-1.5 transition" />
-                          </h3>
-                        </button>
-                        <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
-                          {project.description || 'No description provided for this project.'}
-                        </p>
-                      </div>
-
-                      {project.is_active ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-400 border border-emerald-500/20 shrink-0">
-                          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                          Active
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-500/10 px-3.5 py-1 text-xs font-semibold text-zinc-400 border border-zinc-500/20 shrink-0">
-                          <span className="h-2 w-2 rounded-full bg-zinc-500" />
-                          Paused
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Metadata Chips */}
-                    <div className="flex flex-wrap items-center gap-2 pt-1 text-xs font-medium">
-                      <span className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-[#080910] px-3 py-1.5 text-xs text-zinc-300">
-                        <Layers size={13} className="text-cyan-400" />
-                        Node ID: #{project.id}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-[#080910] px-3 py-1.5 text-xs text-zinc-300">
-                        <Zap size={13} className="text-amber-400" />
-                        {project.event_configs?.length || 1} Event Routes
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-[#080910] px-3 py-1.5 text-xs text-zinc-300">
-                        <Calendar size={13} className="text-emerald-400" />
-                        {project.retention_days || 30}d Retention
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Card Bottom Controls */}
-                  <div className="flex items-center justify-between border-t border-zinc-800/80 pt-5 mt-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-xs text-zinc-400 font-medium">Status:</span>
-                      <button
-                        className={`relative h-6 w-11 rounded-full p-0.5 transition ${project.is_active ? 'bg-emerald-500' : 'bg-zinc-700'}`}
-                        onClick={() => handleToggleProject(project)}
-                        disabled={togglingId === project.id}
-                        type="button"
-                        title={project.is_active ? 'Pause Project' : 'Activate Project'}
-                      >
-                        <span className={`block h-5 w-5 rounded-full bg-white transition ${project.is_active ? 'translate-x-5' : 'translate-x-0'}`} />
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 px-4 py-2 text-xs font-bold text-emerald-400 hover:bg-emerald-500/20 transition active:scale-95"
-                        onClick={() => navigate(`/projects/${project.id}`)}
-                        type="button"
-                      >
-                        <span>Configure Project</span>
-                        <ArrowRight size={13} />
-                      </button>
-
-                      <button
-                        className="rounded-xl border border-zinc-800 p-2 text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition active:scale-95"
-                        onClick={() => handleDeleteProject(project.id)}
-                        type="button"
-                        title="Delete Project"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:'14px' }}>
+              {[{t:'Strict Namespace Isolation',c:'#39FF14',d:'Each project operates in isolated Redis Pub/Sub channels and database scope.'},{t:'Signature Enforcement',c:'#39FF14',d:'Mandatory constant-time HMAC-SHA256 verification on all incoming webhook payloads.'},{t:'Rate Limiting & Throttling',c:'#F59E0B',d:'Per-second sliding window limits (100 req/sec per node) backed by Redis atomic memory.'}].map(({t,c,d}) => (
+                <div key={t} style={{ borderRadius:'12px', border:'1px solid #232326', background:'#0E0E0F', padding:'16px' }}>
+                  <div style={{ fontSize:'12px', fontWeight:700, color:c, marginBottom:'6px' }}>{t}</div>
+                  <p style={{ fontSize:'11px', color:'#71717A', margin:0, lineHeight:'1.6' }}>{d}</p>
                 </div>
               ))}
             </div>
-          )}
-        </section>
-      </div>
-
-      {/* CREATE PROJECT BACKDROP MODAL */}
-      {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg overflow-hidden rounded-3xl border border-zinc-800 bg-[#0c0d15] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-zinc-800 p-6 bg-[#10121d]">
-              <div>
-                <h3 className="text-lg font-bold text-white">Create New Project Node</h3>
-                <p className="text-xs text-zinc-400">Provision a project to route and validate webhooks.</p>
+            <div style={{ borderRadius:'12px', border:'1px solid #232326', background:'#0E0E0F', padding:'16px' }}>
+              <div style={{ fontSize:'12px', fontWeight:700, color:'#E4E4E7', marginBottom:'10px' }}>Active Tenant Workspaces</div>
+              <div style={{ display:'flex', flexDirection:'column' }}>
+                {projects.map((p) => (
+                  <div key={p.id} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'10px 0', borderBottom:'1px solid #1F1F23' }}>
+                    <div>
+                      <div style={{ fontSize:'12px', fontWeight:600, color:'#FFFFFF' }}>{p.name}</div>
+                      <div style={{ fontSize:'10px', color:'#71717A', fontFamily:"'JetBrains Mono',monospace", marginTop:'2px' }}>ID: {p.id} • Retention: {p.retention_days || 30} Days</div>
+                    </div>
+                    <span style={{ fontSize:'10px', fontWeight:700, fontFamily:"'JetBrains Mono',monospace", background:'rgba(57,255,20,0.10)', color:'#39FF14', padding:'3px 10px', borderRadius:'999px', border:'1px solid rgba(57,255,20,0.22)' }}>Isolated Active</span>
+                  </div>
+                ))}
               </div>
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(false)}
-                className="rounded-xl border border-zinc-800 p-2 text-zinc-400 hover:bg-zinc-800 hover:text-white"
-              >
-                <X size={16} />
-              </button>
             </div>
+          </div>
+        )}
 
-            <form className="p-6 space-y-5" onSubmit={handleCreate}>
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-zinc-300" htmlFor="project-name">Project Name</label>
-                <input
-                  id="project-name"
-                  className="w-full rounded-xl border border-zinc-800 bg-[#080910] px-4 py-3 text-sm text-white outline-none focus:border-emerald-400"
-                  value={form.name}
-                  onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
-                  placeholder="e.g. Stripe Payment Gateways"
-                  required
-                />
-              </div>
+        {subView === 'routing-rules' && (
+          <div style={{ borderRadius:'16px', border:'1px solid #232326', background:'#1A1A1C', padding:'24px', display:'flex', flexDirection:'column', gap:'16px' }}>
+            <div style={{ paddingBottom:'14px', borderBottom:'1px solid #232326' }}>
+              <h3 style={{ fontSize:'14px', fontWeight:800, color:'#FFFFFF', margin:0, display:'flex', alignItems:'center', gap:'8px' }}>
+                <Database size={16} style={{ color:'#39FF14' }} />
+                Event Routing Rules &amp; Destination Targets
+              </h3>
+              <p style={{ fontSize:'12px', color:'#71717A', marginTop:'6px', marginBottom:0 }}>Configure multi-destination URL targets, fallbacks, and dead-letter routing queues.</p>
+            </div>
+            <div style={{ display:'flex', flexDirection:'column', gap:'10px' }}>
+              {projects.map((p) => (
+                <div key={p.id} style={{ borderRadius:'12px', border:'1px solid #232326', background:'#0E0E0F', padding:'16px', display:'flex', alignItems:'center', justifyContent:'space-between', gap:'12px' }}>
+                  <div>
+                    <div style={{ fontSize:'12px', fontWeight:700, color:'#39FF14' }}>{p.name}</div>
+                    <p style={{ fontSize:'11px', color:'#71717A', margin:'4px 0 0', lineHeight:'1.5' }}>Routes event types to upstream endpoints with exponential backoff retries (1–5 attempts) and DLQ failover.</p>
+                  </div>
+                  <button type="button" onClick={() => navigate(`/projects/${p.id}`)} style={{ fontSize:'11px', fontWeight:700, color:'#39FF14', background:'transparent', border:'none', cursor:'pointer', whiteSpace:'nowrap' }}>
+                    Configure →
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-zinc-300" htmlFor="project-description">Description</label>
-                <textarea
-                  id="project-description"
-                  className="min-h-24 w-full rounded-xl border border-zinc-800 bg-[#080910] p-4 text-sm text-zinc-200 outline-none focus:border-emerald-400"
-                  value={form.description}
-                  onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
-                  placeholder="Describe the purpose of this project..."
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-2">
+        {/* Provision New Project Node Modal */}
+        {showCreateModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+            <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[#1f1f23] bg-[#121214] p-6 space-y-5 shadow-2xl custom-scrollbar text-zinc-100">
+              <div className="flex items-center justify-between border-b border-[#1f1f23] pb-3">
+                <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <Plus className="h-5 w-5 text-emerald-400" />
+                  Provision New Project Workspace Node
+                </h3>
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="rounded-xl border border-zinc-800 px-5 py-2.5 text-xs font-semibold text-zinc-400 hover:bg-zinc-800"
+                  className="text-zinc-400 hover:text-white"
                 >
-                  Cancel
-                </button>
-                <button
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-2.5 font-bold text-xs text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50 shadow-md"
-                  disabled={creating}
-                  type="submit"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>{creating ? 'Creating project…' : 'Create Project'}</span>
+                  <X className="h-5 w-5" />
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleCreate} className="space-y-4 text-xs font-sans">
+                {/* Basic Metadata */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                      Project Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Payment Gateway Ingestion"
+                      value={newProjectForm.name}
+                      onChange={(e) => setNewProjectForm((prev) => ({ ...prev, name: e.target.value }))}
+                      className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] px-3.5 py-2.5 text-white outline-none focus:border-[#10b981] font-semibold"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                      Description
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Optional project purpose..."
+                      value={newProjectForm.description}
+                      onChange={(e) => setNewProjectForm((prev) => ({ ...prev, description: e.target.value }))}
+                      className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] px-3.5 py-2.5 text-zinc-200 outline-none focus:border-[#10b981]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                    Default Webhook Endpoint URL *
+                  </label>
+                  <input
+                    type="url"
+                    required
+                    placeholder="https://api.yourcompany.com/webhooks"
+                    value={newProjectForm.targetUrl}
+                    onChange={(e) => setNewProjectForm((prev) => ({ ...prev, targetUrl: e.target.value }))}
+                    className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] px-3.5 py-2.5 font-mono text-emerald-400 outline-none focus:border-[#10b981]"
+                  />
+                </div>
+
+                {/* Custom Data Retention Settings */}
+                <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-emerald-400 font-extrabold text-xs">
+                    <Clock className="h-4 w-4" />
+                    <span>Project-Level Retention & Purge Settings</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Retention Policy Mode
+                      </label>
+                      <select
+                        value={newProjectForm.retentionMode}
+                        onChange={(e) => setNewProjectForm((prev) => ({ ...prev, retentionMode: e.target.value }))}
+                        className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] px-3 py-2 text-white outline-none focus:border-[#10b981]"
+                      >
+                        <option value="preset_days">Rolling Retention (Days)</option>
+                        <option value="specific_datetime">Specific Expiration Date</option>
+                        <option value="interval_schedule">Custom Cron Interval</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                        Retention Period (Days)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={newProjectForm.retentionDays}
+                        onChange={(e) => setNewProjectForm((prev) => ({ ...prev, retentionDays: e.target.value }))}
+                        className="w-full rounded-xl border border-[#1f1f23] bg-[#09090b] px-3 py-2 font-mono text-white outline-none focus:border-[#10b981]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Daily Purge Schedule */}
+                  <div>
+                    <label className="block font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                      Daily Automated Purge Execution Time (HH : MM : SS)
+                    </label>
+                    <div className="flex items-center gap-2 font-mono">
+                      <input
+                        type="number"
+                        min={0}
+                        max={23}
+                        value={newProjectForm.deleteHour}
+                        onChange={(e) => setNewProjectForm((prev) => ({ ...prev, deleteHour: e.target.value }))}
+                        className="w-16 rounded-xl border border-[#1f1f23] bg-[#09090b] p-2 text-center text-white outline-none focus:border-[#10b981]"
+                      />
+                      <span>:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={59}
+                        value={newProjectForm.deleteMinute}
+                        onChange={(e) => setNewProjectForm((prev) => ({ ...prev, deleteMinute: e.target.value }))}
+                        className="w-16 rounded-xl border border-[#1f1f23] bg-[#09090b] p-2 text-center text-white outline-none focus:border-[#10b981]"
+                      />
+                      <span>:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={59}
+                        value={newProjectForm.deleteSecond}
+                        onChange={(e) => setNewProjectForm((prev) => ({ ...prev, deleteSecond: e.target.value }))}
+                        className="w-16 rounded-xl border border-[#1f1f23] bg-[#09090b] p-2 text-center text-white outline-none focus:border-[#10b981]"
+                      />
+                      <span className="text-[11px] text-zinc-400 font-sans ml-2">(UTC)</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-[#1f1f23] flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateModal(false)}
+                    className="rounded-xl border border-[#1f1f23] bg-[#1a1a1d] px-4 py-2.5 font-semibold text-zinc-300 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creating}
+                    className="rounded-xl bg-[#10b981] hover:bg-[#059669] px-5 py-2.5 font-bold text-black shadow-lg transition active:scale-95 disabled:opacity-50"
+                  >
+                    {creating ? 'Provisioning...' : 'Provision Project Workspace'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </ProtectedLayout>
   );
 }

@@ -15,6 +15,7 @@ class EventConfigBase(BaseModel):
     payload_type: Optional[str] = None
     payload_keys: Optional[List[str]] = None
     payload_types: Optional[List[str]] = None
+    filters: Optional[Any] = None  # List of filter rules or {rules: [...], strategy: 'and'|'or'}
 
     @root_validator(pre=True, skip_on_failure=True)
     def validate_urls(cls, values):
